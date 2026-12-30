@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include "ProgressionMidi.h"
+
 #include <algorithm>
 
 namespace
@@ -190,9 +192,28 @@ void ChordingAudioProcessorEditor::ChordingLookAndFeel::positionComboBoxText(
     label.setFont(getComboBoxFont(combo));
 }
 
-ChordingAudioProcessorEditor::NotationSwitch::NotationSwitch() : juce::Button("notation")
+ChordingAudioProcessorEditor::NotationSwitch::NotationSwitch() : juce::Button("notation") {}
+
+void ChordingAudioProcessorEditor::NotationSwitch::setNotation(const chording::Notation notation)
 {
-    setClickingTogglesState(true);
+    notation_ = notation;
+    repaint();
+}
+
+void ChordingAudioProcessorEditor::NotationSwitch::mouseUp(const juce::MouseEvent& event)
+{
+    clickedSegment_ = std::clamp(event.x * segmentCount / std::max(1, getWidth()), 0, segmentCount - 1);
+    juce::Button::mouseUp(event);
+    clickedSegment_ = -1;
+}
+
+void ChordingAudioProcessorEditor::NotationSwitch::clicked()
+{
+    const auto segment = clickedSegment_ >= 0 ? clickedSegment_
+        : (static_cast<int>(notation_) + 1) % segmentCount;
+    setNotation(static_cast<chording::Notation>(segment));
+    if (onNotationChange)
+        onNotationChange();
 }
 
 void ChordingAudioProcessorEditor::NotationSwitch::paintButton(
@@ -207,16 +228,45 @@ void ChordingAudioProcessorEditor::NotationSwitch::paintButton(
         graphics.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 5.0f, 1.0f);
     }
 
-    auto sharp = bounds;
-    const auto flat = sharp.removeFromRight(bounds.getWidth() / 2);
-    const auto flats = getToggleState();
-    graphics.setColour(textPrimary.withAlpha(0.2f));
-    graphics.fillRoundedRectangle((flats ? flat : sharp).toFloat().reduced(3.0f), 3.5f);
+    const std::array<juce::String, segmentCount> labels { utf8(u8"自動"), "C#", "Db" };
     graphics.setFont(font(18.0f));
-    graphics.setColour(flats ? textMuted : textPrimary);
-    graphics.drawText("C#", sharp, juce::Justification::centred);
-    graphics.setColour(flats ? textPrimary : textMuted);
-    graphics.drawText("Db", flat, juce::Justification::centred);
+    for (int index = 0; index < segmentCount; ++index)
+    {
+        const auto left = bounds.getWidth() * index / segmentCount;
+        const auto right = bounds.getWidth() * (index + 1) / segmentCount;
+        const auto segment = bounds.withLeft(left).withRight(right);
+        const auto selected = index == static_cast<int>(notation_);
+        if (selected)
+        {
+            graphics.setColour(textPrimary.withAlpha(0.2f));
+            graphics.fillRoundedRectangle(segment.toFloat().reduced(3.0f), 3.5f);
+        }
+        graphics.setColour(selected ? textPrimary : textMuted);
+        graphics.drawText(labels[static_cast<std::size_t>(index)], segment, juce::Justification::centred);
+    }
+}
+
+void ChordingAudioProcessorEditor::MidiExportButton::mouseDown(const juce::MouseEvent& event)
+{
+    dragged_ = false;
+    juce::TextButton::mouseDown(event);
+}
+
+void ChordingAudioProcessorEditor::MidiExportButton::mouseDrag(const juce::MouseEvent& event)
+{
+    if (dragged_ || ! isEnabled() || event.getDistanceFromDragStart() < 6)
+        return;
+    dragged_ = true;
+    // The host takes over the mouse from here, so the release may never arrive.
+    setState(buttonNormal);
+    if (onDragOut)
+        onDragOut();
+}
+
+void ChordingAudioProcessorEditor::MidiExportButton::clicked()
+{
+    if (! dragged_ && onSave)
+        onSave();
 }
 
 ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcessor& owner)
@@ -247,22 +297,25 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     undoButton_.setButtonText(utf8(u8"1つ取り消す"));
     clearButton_.setButtonText(utf8(u8"消去"));
     copyButton_.setButtonText(utf8(u8"コピー"));
+    midiButton_.setButtonText(utf8(u8"MIDIをドラッグ"));
+    midiButton_.setTooltip(utf8(u8"トラックへドラッグすると進行をMIDIで配置します。クリックするとファイルに保存します"));
 
-    const std::array<juce::Component*, 6> controls {
+    const std::array<juce::Component*, 7> controls {
         &borrowedToggle_, &notationButton_, &pauseButton_,
-        &undoButton_, &clearButton_, &copyButton_
+        &undoButton_, &clearButton_, &copyButton_, &midiButton_
     };
     for (auto* component : controls)
         addAndMakeVisible(*component);
 
     pauseButton_.setClickingTogglesState(true);
     notationButton_.setTitle(utf8(u8"シャープ／フラット表記"));
+    notationButton_.setTooltip(utf8(u8"「自動」はキーに合わせてシャープとフラットを選びます"));
 
     keyBox_.onChange = [this] { applyControls(); };
     styleBox_.onChange = [this] { applyControls(); };
     moodBox_.onChange = [this] { applyControls(); };
     borrowedToggle_.onClick = [this] { applyControls(); };
-    notationButton_.onClick = [this]
+    notationButton_.onNotationChange = [this]
     {
         applyControls();
         populateKeyMenu();
@@ -282,6 +335,8 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
         copyFeedbackTicks_ = timerHz * 3 / 2;
         copyButton_.setButtonText(utf8(u8"コピーしました"));
     };
+    midiButton_.onDragOut = [this] { dragProgressionOut(); };
+    midiButton_.onSave = [this] { saveProgression(); };
 
     // The processor keeps its paused state while the editor is closed.
     if (processor_.isCapturePaused())
@@ -291,7 +346,7 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     }
 
     settings_ = processor_.getSettings();
-    notationButton_.setToggleState(settings_.preferFlats, juce::dontSendNotification);
+    notationButton_.setNotation(settings_.notation);
     borrowedToggle_.setToggleState(settings_.includeBorrowed, juce::dontSendNotification);
     styleBox_.setSelectedId(static_cast<int>(settings_.style) + 1, juce::dontSendNotification);
     moodBox_.setSelectedId(static_cast<int>(settings_.mood) + 1, juce::dontSendNotification);
@@ -313,11 +368,9 @@ void ChordingAudioProcessorEditor::populateKeyMenu()
     keyBox_.clear(juce::dontSendNotification);
     keyBox_.addItem(utf8(u8"自動"), 1);
     for (int root = 0; root < 12; ++root)
-        keyBox_.addItem(chordName({ root, root, chording::ChordQuality::major, 0, 1.0f },
-                                  settings_.preferFlats) + " major", root + 2);
+        keyBox_.addItem(keyName({ root, chording::ScaleMode::major, 1.0f }, settings_.notation), root + 2);
     for (int root = 0; root < 12; ++root)
-        keyBox_.addItem(chordName({ root, root, chording::ChordQuality::major, 0, 1.0f },
-                                  settings_.preferFlats) + " minor", root + 14);
+        keyBox_.addItem(keyName({ root, chording::ScaleMode::minor, 1.0f }, settings_.notation), root + 14);
 
     const auto selectedId = selectedAutomatic ? 1
         : (settings_.keyMode == chording::ScaleMode::major ? settings_.keyRoot + 2
@@ -342,7 +395,7 @@ void ChordingAudioProcessorEditor::applyControls()
     settings_.style = static_cast<chording::SuggestionStyle>(std::max(0, styleBox_.getSelectedId() - 1));
     settings_.mood = static_cast<chording::Mood>(std::max(0, moodBox_.getSelectedId() - 1));
     settings_.includeBorrowed = borrowedToggle_.getToggleState();
-    settings_.preferFlats = notationButton_.getToggleState();
+    settings_.notation = notationButton_.getNotation();
     processor_.setSettings(settings_);
     refreshModel();
 }
@@ -382,6 +435,8 @@ void ChordingAudioProcessorEditor::refreshModel()
         ? chording::HarmonyAdvisor::estimateKey(keyHistory)
         : chording::KeySignature { settings_.keyRoot, settings_.keyMode, 1.0f };
 
+    spelling_ = { settings_.notation, effectiveKey_ };
+
     displayedChord_ = currentChord_.isValid() ? currentChord_
         : (progression_.empty() ? chording::ChordResult {} : progression_.back());
     alternatives_ = chording::ChordDetector::detectAlternatives(displayedChord_.pitchClassMask,
@@ -404,6 +459,7 @@ void ChordingAudioProcessorEditor::updateHistoryButtons()
 {
     for (auto* button : { &undoButton_, &clearButton_, &copyButton_ })
         button->setEnabled(! progression_.empty());
+    midiButton_.setEnabled(! progression_.empty());
 }
 
 void ChordingAudioProcessorEditor::resized()
@@ -423,7 +479,7 @@ void ChordingAudioProcessorEditor::resized()
     placeCombo(styleLabelArea_, styleBox_, 62, 122);
     placeCombo(moodLabelArea_, moodBox_, 38, 110);
     borrowedToggle_.setBounds(header.removeFromLeft(110));
-    notationButton_.setBounds(header.removeFromRight(88));
+    notationButton_.setBounds(header.removeFromRight(138));
 
     // Taller windows show a second row of history before the rest grows.
     const auto chipRows = getHeight() >= 820 ? 2 : 1;
@@ -432,6 +488,8 @@ void ChordingAudioProcessorEditor::resized()
     progressionHeading_ = progression.removeFromTop(60).reduced(0, 14);
     chipArea_ = progression;
     auto actions = progressionHeading_;
+    midiButton_.setBounds(actions.removeFromRight(136));
+    actions.removeFromRight(8);
     copyButton_.setBounds(actions.removeFromRight(124));
     actions.removeFromRight(8);
     clearButton_.setBounds(actions.removeFromRight(72));
@@ -517,7 +575,7 @@ void ChordingAudioProcessorEditor::paintCurrentChord(juce::Graphics& graphics) c
         if (! alternatives_[index].isValid())
             continue;
         alternativeText += (alternativeText.isEmpty() ? utf8(u8"別解  ") : juce::String("   "))
-            + chordName(alternatives_[index], settings_.preferFlats);
+            + chordName(alternatives_[index]);
     }
     // At least 88px tall for typical names; only names wider than the area shrink.
     const auto size = std::clamp(static_cast<float>(area.getHeight() - 60) * 0.9f, 88.0f, 210.0f);
@@ -526,14 +584,14 @@ void ChordingAudioProcessorEditor::paintCurrentChord(juce::Graphics& graphics) c
     auto block = area.withSizeKeepingCentre(area.getWidth(),
                                             std::min(area.getHeight(), static_cast<int>(size) + detailHeight));
     const auto details = block.removeFromBottom(detailHeight);
-    const auto name = chordName(displayedChord_, settings_.preferFlats);
+    const auto name = chordName(displayedChord_);
     graphics.setColour(held ? mint : mint.withAlpha(0.45f));
     graphics.setFont(fittedFont(name, size, static_cast<float>(block.getWidth()), juce::Font::bold));
     graphics.drawText(name, block, juce::Justification::centredLeft, false);
 
     graphics.setColour(textPrimary.withAlpha(held ? 1.0f : 0.6f));
     graphics.setFont(font(23.0f));
-    graphics.drawText(pitchList(displayedChord_, settings_.preferFlats), details.withHeight(28),
+    graphics.drawText(pitchList(displayedChord_), details.withHeight(28),
                       juce::Justification::centredLeft);
     graphics.setColour(textMuted);
     graphics.setFont(font(18.0f));
@@ -545,6 +603,7 @@ void ChordingAudioProcessorEditor::paintKeyboard(juce::Graphics& graphics) const
     const auto preview = previewedSuggestion();
     const auto previewMask = preview >= 0
         ? suggestions_[static_cast<std::size_t>(preview)].chord.pitchClassMask : std::uint16_t { 0 };
+    const chording::ChordResult noChord;
     // Held notes light up even before they form a chord.
     const auto held = activeNotes_ > 0;
     const auto activeMask = held ? currentChord_.pitchClassMask : displayedChord_.pitchClassMask;
@@ -586,7 +645,9 @@ void ChordingAudioProcessorEditor::paintKeyboard(juce::Graphics& graphics) const
 
             graphics.setColour(active && held ? background : (active || next ? textPrimary : textMuted));
             graphics.setFont(font(black ? 16.0f : 18.0f, active || next ? juce::Font::bold : juce::Font::plain));
-            graphics.drawText(juce::String(chording::ChordDetector::pitchClassName(pitch, settings_.preferFlats)),
+            const auto& owner = active ? displayedChord_
+                : next ? suggestions_[static_cast<std::size_t>(preview)].chord : noChord;
+            graphics.drawText(juce::String(spelling_.note(pitch, owner)),
                               key.withTop(key.getBottom() - 30.0f), juce::Justification::centred, false);
         }
     }
@@ -611,7 +672,7 @@ void ChordingAudioProcessorEditor::paintSuggestions(juce::Graphics& graphics) co
         graphics.setColour(textMuted);
         graphics.setFont(font(17.0f));
         graphics.drawText((settings_.automaticKey ? utf8(u8"推定キー ") : utf8(u8"固定キー "))
-                              + keyName(effectiveKey_, settings_.preferFlats),
+                              + keyName(effectiveKey_, settings_.notation),
                           heading, juce::Justification::centredLeft);
     }
 
@@ -674,7 +735,7 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
 
     const auto nameSize = std::clamp(static_cast<float>(row.getHeight()) * 0.55f, 26.0f, 58.0f);
     const auto nameArea = content.removeFromLeft(std::max(160, content.getWidth() * 34 / 100));
-    const auto name = chordName(suggestion.chord, settings_.preferFlats);
+    const auto name = chordName(suggestion.chord);
     graphics.setColour(style.name);
     graphics.setFont(fittedFont(name, nameSize, static_cast<float>(nameArea.getWidth()), juce::Font::bold));
     graphics.drawText(name, nameArea, juce::Justification::centredLeft, false);
@@ -689,7 +750,7 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
     graphics.drawText(role, roleLine.removeFromLeft(static_cast<int>(textSize * 3.4f)), juce::Justification::centredLeft);
     graphics.setColour(textMuted);
     graphics.setFont(font(textSize));
-    graphics.drawFittedText(suggestionDescription(suggestion, settings_.preferFlats), roleLine, juce::Justification::centredLeft, 1);
+    graphics.drawFittedText(suggestionDescription(suggestion), roleLine, juce::Justification::centredLeft, 1);
     const auto note = suggestion.repeatsHistory ? utf8(u8"前にも弾いた流れ")
         : suggestion.commonProgression ? utf8(u8"定番の進行") : juce::String();
     if (note.isNotEmpty())
@@ -697,7 +758,7 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
                           juce::Justification::centredRight);
     graphics.setColour(textPrimary.withAlpha(0.78f));
     graphics.setFont(font(textSize));
-    graphics.drawFittedText(pitchList(suggestion.chord, settings_.preferFlats), lines,
+    graphics.drawFittedText(pitchList(suggestion.chord), lines,
                             juce::Justification::centredLeft, 1);
 }
 
@@ -747,7 +808,7 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
     std::vector<juce::String> names;
     for (const auto& chord : progression_)
     {
-        names.push_back(chordName(chord, settings_.preferFlats));
+        names.push_back(chordName(chord));
         widths.push_back(std::max(56, juce::roundToInt(
             juce::GlyphArrangement::getStringWidth(chipFont, names.back())) + 28));
     }
@@ -851,22 +912,54 @@ void ChordingAudioProcessorEditor::copyProgression() const
     for (std::size_t index = 0; index < progression_.size(); ++index)
     {
         if (index > 0) text += " - ";
-        text += chordName(progression_[index], settings_.preferFlats);
+        text += chordName(progression_[index]);
     }
     if (text.isNotEmpty())
         juce::SystemClipboard::copyTextToClipboard(text);
 }
 
-juce::String ChordingAudioProcessorEditor::chordName(const chording::ChordResult& chord,
-                                                      const bool flats)
+// One file name is reused, so dragging repeatedly does not pile up temporary files.
+void ChordingAudioProcessorEditor::dragProgressionOut()
 {
-    return juce::String(chording::ChordDetector::format(chord, flats));
+    const auto file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("Chording").getChildFile("Chording progression.mid");
+    if (file.getParentDirectory().createDirectory().wasOk() && writeProgression(file))
+        juce::DragAndDropContainer::performExternalDragDropOfFiles({ file.getFullPathName() }, false, this);
+}
+
+void ChordingAudioProcessorEditor::saveProgression()
+{
+    fileChooser_ = std::make_unique<juce::FileChooser>(
+        utf8(u8"進行をMIDIファイルに保存"),
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Chording progression.mid"),
+        "*.mid");
+    fileChooser_->launchAsync(
+        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+            | juce::FileBrowserComponent::warnAboutOverwriting,
+        [this](const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (file != juce::File() && ! writeProgression(file.withFileExtension("mid")))
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Chording",
+                                                       utf8(u8"MIDIファイルを保存できませんでした"));
+        });
+}
+
+bool ChordingAudioProcessorEditor::writeProgression(const juce::File& file) const
+{
+    const auto bytes = chording::ProgressionMidi::write(progression_);
+    return ! bytes.empty() && file.replaceWithData(bytes.data(), bytes.size());
+}
+
+juce::String ChordingAudioProcessorEditor::chordName(const chording::ChordResult& chord) const
+{
+    return juce::String(spelling_.chord(chord));
 }
 
 juce::String ChordingAudioProcessorEditor::keyName(const chording::KeySignature& key,
-                                                    const bool flats)
+                                                    const chording::Notation notation)
 {
-    return juce::String(chording::ChordDetector::pitchClassName(key.root, flats))
+    return juce::String(chording::NoteSpelling::tonic(key.root, key.mode, notation))
         + (key.mode == chording::ScaleMode::major ? " major" : " minor");
 }
 
@@ -899,14 +992,14 @@ juce::String ChordingAudioProcessorEditor::roleDescription(const chording::Harmo
 }
 
 juce::String ChordingAudioProcessorEditor::suggestionDescription(
-    const chording::ChordSuggestion& suggestion, const bool flats)
+    const chording::ChordSuggestion& suggestion) const
 {
     if (suggestion.reason == chording::SuggestionReason::inversion)
         return utf8(u8"ベースを滑らかにつなぐ");
     if (! suggestion.resolution.isValid())
         return roleDescription(suggestion.role);
 
-    const auto target = chordName(suggestion.resolution, flats);
+    const auto target = chordName(suggestion.resolution);
     switch (suggestion.reason)
     {
         case chording::SuggestionReason::suspension: return target + utf8(u8" へ進む前のタメ");
@@ -922,8 +1015,7 @@ juce::String ChordingAudioProcessorEditor::suggestionDescription(
 }
 
 // Notes in ascending order from the root, the way a chord is usually spelled.
-juce::String ChordingAudioProcessorEditor::pitchList(const chording::ChordResult& chord,
-                                                      const bool flats)
+juce::String ChordingAudioProcessorEditor::pitchList(const chording::ChordResult& chord) const
 {
     juce::String result;
     for (int interval = 0; interval < 12; ++interval)
@@ -932,7 +1024,7 @@ juce::String ChordingAudioProcessorEditor::pitchList(const chording::ChordResult
         if ((chord.pitchClassMask & (1u << pitch)) == 0)
             continue;
         if (result.isNotEmpty()) result += "  ";
-        result += juce::String(chording::ChordDetector::pitchClassName(pitch, flats));
+        result += juce::String(spelling_.note(pitch, chord));
     }
     return result;
 }

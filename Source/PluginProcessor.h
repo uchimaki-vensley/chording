@@ -5,6 +5,7 @@
 #include "ChordInputState.h"
 #include "ChordDetector.h"
 #include "HarmonyAdvisor.h"
+#include "NoteSpelling.h"
 
 #include <atomic>
 #include <mutex>
@@ -16,7 +17,7 @@ class ChordingAudioProcessor final : public juce::AudioProcessor,
 public:
     struct Settings
     {
-        bool preferFlats = false;
+        chording::Notation notation = chording::Notation::automatic;
         bool automaticKey = true;
         int keyRoot = 0;
         chording::ScaleMode keyMode = chording::ScaleMode::major;
@@ -92,7 +93,7 @@ private:
     std::uint64_t committedRevision_ = 0;
     static constexpr double captureDelayMs = 140.0;
 
-    std::atomic<bool> preferFlats_ { false };
+    std::atomic<int> notation_ { static_cast<int>(chording::Notation::automatic) };
     std::atomic<bool> automaticKey_ { true };
     std::atomic<int> keyRoot_ { 0 };
     std::atomic<int> keyMode_ { static_cast<int>(chording::ScaleMode::major) };

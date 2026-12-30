@@ -41,8 +41,10 @@ if (CHORDING_BUILD_PLUGIN)
             Source/ChordInputState.cpp
             Source/ChordDetector.cpp
             Source/HarmonyAdvisor.cpp
+            Source/NoteSpelling.cpp
             Source/PluginEditor.cpp
             Source/PluginProcessor.cpp
+            Source/ProgressionMidi.cpp
     )
 
     target_include_directories(Chording PRIVATE Source)
@@ -109,6 +111,20 @@ if (CHORDING_BUILD_TESTS)
         target_compile_options(ChordDetectorTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME ChordDetectorTests COMMAND ChordDetectorTests)
+
+    add_executable(NotationAndMidiTests
+        Source/ChordDetector.cpp
+        Source/HarmonyAdvisor.cpp
+        Source/NoteSpelling.cpp
+        Source/ProgressionMidi.cpp
+        Tests/NotationAndMidiTests.cpp
+    )
+    target_include_directories(NotationAndMidiTests PRIVATE Source)
+    target_compile_features(NotationAndMidiTests PRIVATE cxx_std_20)
+    if (MSVC)
+        target_compile_options(NotationAndMidiTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME NotationAndMidiTests COMMAND NotationAndMidiTests)
 
     add_executable(SuggestionAccuracyTests
         Source/ChordDetector.cpp

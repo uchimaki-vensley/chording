@@ -6,6 +6,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -53,12 +55,42 @@ private:
         void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
     };
 
-    // Two-segment switch: off selects sharp names, on selects flat names.
+    // Three segments: automatic, sharp names, flat names. Space and Return step through them.
     class NotationSwitch final : public juce::Button
     {
     public:
         NotationSwitch();
         void paintButton(juce::Graphics&, bool highlighted, bool down) override;
+        void mouseUp(const juce::MouseEvent&) override;
+        void setNotation(chording::Notation);
+        [[nodiscard]] chording::Notation getNotation() const noexcept { return notation_; }
+
+        std::function<void()> onNotationChange;
+
+    private:
+        static constexpr int segmentCount = 3;
+        using juce::Button::clicked;
+        void clicked() override;
+
+        chording::Notation notation_ = chording::Notation::automatic;
+        int clickedSegment_ = -1;
+    };
+
+    // Drag it out of the window to drop the progression into the host, or click to save a file.
+    class MidiExportButton final : public juce::TextButton
+    {
+    public:
+        void mouseDown(const juce::MouseEvent&) override;
+        void mouseDrag(const juce::MouseEvent&) override;
+
+        std::function<void()> onSave;
+        std::function<void()> onDragOut;
+
+    private:
+        using juce::Button::clicked;
+        void clicked() override;
+
+        bool dragged_ = false;
     };
 
     void timerCallback() override;
@@ -78,13 +110,16 @@ private:
     void applyControls();
     void populateKeyMenu();
     void copyProgression() const;
+    void dragProgressionOut();
+    void saveProgression();
+    [[nodiscard]] bool writeProgression(const juce::File&) const;
 
-    static juce::String chordName(const chording::ChordResult&, bool flats);
-    static juce::String keyName(const chording::KeySignature&, bool flats);
+    [[nodiscard]] juce::String chordName(const chording::ChordResult&) const;
+    [[nodiscard]] static juce::String keyName(const chording::KeySignature&, chording::Notation);
     static juce::String roleText(chording::HarmonicRole);
     static juce::String roleDescription(chording::HarmonicRole);
-    static juce::String suggestionDescription(const chording::ChordSuggestion&, bool flats);
-    static juce::String pitchList(const chording::ChordResult&, bool flats);
+    [[nodiscard]] juce::String suggestionDescription(const chording::ChordSuggestion&) const;
+    [[nodiscard]] juce::String pitchList(const chording::ChordResult&) const;
 
     ChordingAudioProcessor& processor_;
     ChordingLookAndFeel lookAndFeel_;
@@ -98,6 +133,9 @@ private:
     juce::TextButton undoButton_;
     juce::TextButton clearButton_;
     juce::TextButton copyButton_;
+    MidiExportButton midiButton_;
+    juce::TooltipWindow tooltip_ { this };
+    std::unique_ptr<juce::FileChooser> fileChooser_;
 
     chording::ChordResult currentChord_;
     // The chord on display: the held one, or the last recorded one once the keys are released.
@@ -107,6 +145,7 @@ private:
     Suggestions suggestions_ {};
     RecommendationLevels recommendationLevels_ {};
     chording::KeySignature effectiveKey_;
+    chording::NoteSpelling spelling_;
     ChordingAudioProcessor::Settings settings_;
     std::uint64_t historyVersion_ = 0;
     std::uint64_t settingsVersion_ = 0;
