@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -74,6 +75,15 @@ int main()
     expectName("C7#5", { 0, 4, 8, 10 }, 0);
     expectName("C7b9", { 0, 1, 4, 7, 10 }, 0);
     expectName("C7#9", { 0, 3, 4, 7, 10 }, 0);
+    expectName("G7sus4", { 7, 0, 2, 5 }, 7);
+    expectName("G9sus4", { 7, 9, 0, 2, 5 }, 7);
+    expectName("C69", { 0, 2, 4, 7, 9 }, 0);
+    expectName("Am(add9)", { 9, 11, 0, 4 }, 9);
+    // C6 and Am7 share their notes: the bass decides, and Am7 wins otherwise.
+    expectName("C6", { 0, 4, 7, 9 }, 0);
+    expectName("Am7", { 0, 4, 7, 9 }, 9);
+    expectName("Am7/G", { 0, 4, 7, 9 }, 7);
+    expectName("Dm7/A", { 2, 5, 9, 0 }, 9);
 
     chording::ChordInputState inputState;
     inputState.noteOn(0, 60);
@@ -261,6 +271,19 @@ int main()
                             || (index > 0 && allSuggestions[index - 1].score
                                                 < allSuggestions[index].score))
                             return EXIT_FAILURE;
+                        // Playing a suggestion must show the name that was suggested.
+                        const auto& chord = allSuggestions[index].chord;
+                        const auto played = chording::ChordDetector::detect(chord.pitchClassMask, chord.bass);
+                        if (played.root != chord.root || played.quality != chord.quality)
+                        {
+                            std::cerr << "Suggested " << chording::ChordDetector::format(chord, true)
+                                      << " but playing it shows "
+                                      << chording::ChordDetector::format(played, true) << '\n';
+                            return EXIT_FAILURE;
+                        }
+                        for (std::size_t other = 0; other < index; ++other)
+                            if (chord == allSuggestions[other].chord)
+                                return EXIT_FAILURE;
                     }
 
                     const auto levels = chording::HarmonyAdvisor::recommendationLevels(allSuggestions);
@@ -284,6 +307,65 @@ int main()
             }
         }
     }
+
+    // The chord that the harmony points to comes first.
+    using chording::ChordQuality;
+    using chording::ScaleMode;
+    using chording::SuggestionStyle;
+    const auto chordOf = [](const int root, const ChordQuality quality)
+    {
+        return chording::ChordResult { root, root, quality,
+            chording::ChordDetector::pitchClassMaskFor(root, quality), 1.0f };
+    };
+    const auto suggestAfter = [&](const std::vector<chording::ChordResult>& played, const ScaleMode mode,
+                                  const SuggestionStyle style, const bool borrowed)
+    {
+        return chording::HarmonyAdvisor::suggest(played.back(), { mode == ScaleMode::major ? 0 : 9, mode, 1.0f },
+                                                 style, chording::Mood::neutral, borrowed, played);
+    };
+    const auto expectFirst = [&](const std::string& expected, const std::vector<chording::ChordResult>& played,
+                                 const ScaleMode mode, const SuggestionStyle style, const bool borrowed)
+    {
+        const auto actual = chording::ChordDetector::format(
+            suggestAfter(played, mode, style, borrowed)[0].chord, false);
+        if (actual == expected)
+            return;
+        std::cerr << "Expected " << expected << " to be suggested first, got " << actual << '\n';
+        std::exit(EXIT_FAILURE);
+    };
+    const auto C = chordOf(0, ChordQuality::major);
+    const auto F = chordOf(5, ChordQuality::major);
+    const auto G = chordOf(7, ChordQuality::major);
+    const auto Am = chordOf(9, ChordQuality::minor);
+    expectFirst("Am", { C, chordOf(4, ChordQuality::dominant7) }, ScaleMode::major, SuggestionStyle::pop, false);
+    expectFirst("G7", { C, chordOf(7, ChordQuality::suspended4) }, ScaleMode::major, SuggestionStyle::pop, false);
+    expectFirst("C", { C, F, chordOf(5, ChordQuality::minor) }, ScaleMode::major, SuggestionStyle::pop, true);
+    expectFirst("Cmaj7", { chordOf(2, ChordQuality::minor7), chordOf(7, ChordQuality::dominant7) },
+                ScaleMode::major, SuggestionStyle::jazz, false);
+    expectFirst("E7", { Am, chordOf(11, ChordQuality::halfDiminished7) },
+                ScaleMode::minor, SuggestionStyle::jazz, false);
+    // What the player did last time outweighs the usual continuation (C or Am).
+    const auto Dm = chordOf(2, ChordQuality::minor);
+    expectFirst("Dm", { F, C, G, Dm, F, C, G }, ScaleMode::major, SuggestionStyle::basic, false);
+
+    // Without borrowed chords enabled, none may appear; with them, at least one does.
+    const auto countBorrowed = [&](const bool enabled)
+    {
+        return std::ranges::count_if(suggestAfter({ C }, ScaleMode::major, SuggestionStyle::pop, enabled),
+            [](const auto& item) { return item.role == chording::HarmonicRole::borrowed; });
+    };
+    if (countBorrowed(false) != 0 || countBorrowed(true) == 0)
+        return EXIT_FAILURE;
+
+    // A secondary dominant says where it leads.
+    const auto popAfterC = suggestAfter({ C }, ScaleMode::major, SuggestionStyle::pop, false);
+    const auto secondary = std::ranges::find_if(popAfterC, [](const auto& item)
+    {
+        return item.reason == chording::SuggestionReason::secondaryDominant;
+    });
+    if (secondary == popAfterC.end()
+        || secondary->resolution.root != (secondary->chord.root + 5) % 12)
+        return EXIT_FAILURE;
 
     using chording::RecommendationLevel;
     const auto levelsFor = [](const std::array<float, 6>& scores)

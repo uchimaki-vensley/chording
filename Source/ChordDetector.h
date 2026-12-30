@@ -37,7 +37,12 @@ enum class ChordQuality : std::uint8_t
     dominant7Flat9,
     dominant7Sharp9,
     dominant7Sharp11,
-    dominant7Flat13
+    dominant7Flat13,
+    // Saved projects store these values as numbers, so new ones go at the end.
+    dominant7Sus4,
+    dominant9Sus4,
+    major69,
+    minorAdd9
 };
 
 struct ChordResult
@@ -60,6 +65,8 @@ public:
                                             int bassPitchClass) noexcept;
     [[nodiscard]] static std::array<ChordResult, 3> detectAlternatives(
         std::uint16_t pitchClassMask, int bassPitchClass) noexcept;
+    // All pitch classes of the chord, or 0 for an invalid root or quality.
+    [[nodiscard]] static std::uint16_t pitchClassMaskFor(int root, ChordQuality quality) noexcept;
     [[nodiscard]] static std::string format(const ChordResult& chord,
                                             bool preferFlats);
     [[nodiscard]] static std::string pitchClassName(int pitchClass,

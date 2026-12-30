@@ -36,13 +36,17 @@ constexpr std::array templates {
     ChordTemplate { ChordQuality::dominant7Flat9,   bits({ 0, 1, 4, 7, 10 }),       "7b9" },
     ChordTemplate { ChordQuality::dominant7Sharp9,  bits({ 0, 3, 4, 7, 10 }),       "7#9" },
     ChordTemplate { ChordQuality::dominant7Flat13,  bits({ 0, 4, 7, 8, 10 }),       "7b13" },
+    ChordTemplate { ChordQuality::dominant9Sus4,    bits({ 0, 2, 5, 7, 10 }),       "9sus4" },
+    ChordTemplate { ChordQuality::major69,          bits({ 0, 2, 4, 7, 9 }),        "69" },
     ChordTemplate { ChordQuality::minorMajor7,      bits({ 0, 3, 7, 11 }),          "m(maj7)" },
     ChordTemplate { ChordQuality::halfDiminished7,  bits({ 0, 3, 6, 10 }),          "m7b5" },
     ChordTemplate { ChordQuality::diminished7,      bits({ 0, 3, 6, 9 }),           "dim7" },
     ChordTemplate { ChordQuality::major7,           bits({ 0, 4, 7, 11 }),          "maj7" },
     ChordTemplate { ChordQuality::dominant7,        bits({ 0, 4, 7, 10 }),          "7" },
     ChordTemplate { ChordQuality::minor7,           bits({ 0, 3, 7, 10 }),          "m7" },
+    ChordTemplate { ChordQuality::dominant7Sus4,    bits({ 0, 5, 7, 10 }),          "7sus4" },
     ChordTemplate { ChordQuality::add9,             bits({ 0, 2, 4, 7 }),           "add9" },
+    ChordTemplate { ChordQuality::minorAdd9,        bits({ 0, 2, 3, 7 }),           "m(add9)" },
     ChordTemplate { ChordQuality::major6,           bits({ 0, 4, 7, 9 }),           "6" },
     ChordTemplate { ChordQuality::minor6,           bits({ 0, 3, 7, 9 }),           "m6" },
     ChordTemplate { ChordQuality::dominant7Flat5,   bits({ 0, 4, 6, 10 }),          "7b5" },
@@ -72,6 +76,21 @@ std::uint16_t rotateToRoot(const std::uint16_t absoluteMask, const int root) noe
         if ((absoluteMask & (1u << pitchClass)) != 0)
             relative |= static_cast<std::uint16_t>(1u << ((pitchClass - root + 12) % 12));
     return relative;
+}
+
+// Some chords share all their notes (C6 = Am7, Cm6 = Am7b5, Csus2 = Gsus4). When the
+// bass does not decide either, prefer the more common reading in every key.
+float ambiguityPenalty(const ChordQuality quality) noexcept
+{
+    switch (quality)
+    {
+        case ChordQuality::major6:
+        case ChordQuality::minor6:
+        case ChordQuality::suspended2:
+        case ChordQuality::major69: return 0.1f;
+        case ChordQuality::dominant9Sus4: return 0.2f;
+        default: return 0.0f;
+    }
 }
 
 std::string_view suffixFor(const ChordQuality quality)
@@ -138,6 +157,7 @@ std::array<ChordResult, 3> ChordDetector::detectAlternatives(
                 score += 1.5f;
             if (root == bassPitchClass)
                 score += 0.75f;
+            score -= ambiguityPenalty(chordTemplate.quality);
 
             const auto precision = static_cast<float>(matched) / static_cast<float>(inputCount);
             const auto coverage = static_cast<float>(matched) / static_cast<float>(expected);
@@ -163,6 +183,20 @@ std::array<ChordResult, 3> ChordDetector::detectAlternatives(
             results[index] = { -1, bassPitchClass, ChordQuality::none, mask, 0.0f };
     }
     return results;
+}
+
+std::uint16_t ChordDetector::pitchClassMaskFor(const int root, const ChordQuality quality) noexcept
+{
+    if (root < 0 || root >= 12)
+        return 0;
+    for (const auto& chordTemplate : templates)
+    {
+        if (chordTemplate.quality != quality)
+            continue;
+        const auto shifted = static_cast<unsigned>(chordTemplate.intervals) << root;
+        return static_cast<std::uint16_t>((shifted | (shifted >> 12u)) & 0x0fffu);
+    }
+    return 0;
 }
 
 std::string ChordDetector::format(const ChordResult& chord, const bool preferFlats)

@@ -109,4 +109,16 @@ if (CHORDING_BUILD_TESTS)
         target_compile_options(ChordDetectorTests PRIVATE /utf-8 /EHsc)
     endif()
     add_test(NAME ChordDetectorTests COMMAND ChordDetectorTests)
+
+    add_executable(SuggestionAccuracyTests
+        Source/ChordDetector.cpp
+        Source/HarmonyAdvisor.cpp
+        Tests/SuggestionAccuracyTests.cpp
+    )
+    target_include_directories(SuggestionAccuracyTests PRIVATE Source)
+    target_compile_features(SuggestionAccuracyTests PRIVATE cxx_std_20)
+    if (MSVC)
+        target_compile_options(SuggestionAccuracyTests PRIVATE /utf-8 /EHsc)
+    endif()
+    add_test(NAME SuggestionAccuracyTests COMMAND SuggestionAccuracyTests)
 endif()
