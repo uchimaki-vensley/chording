@@ -689,7 +689,12 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
     graphics.drawText(role, roleLine.removeFromLeft(static_cast<int>(textSize * 3.4f)), juce::Justification::centredLeft);
     graphics.setColour(textMuted);
     graphics.setFont(font(textSize));
-    graphics.drawFittedText(roleDescription(suggestion.role), roleLine, juce::Justification::centredLeft, 1);
+    graphics.drawFittedText(suggestionDescription(suggestion, settings_.preferFlats), roleLine, juce::Justification::centredLeft, 1);
+    const auto note = suggestion.repeatsHistory ? utf8(u8"前にも弾いた流れ")
+        : suggestion.commonProgression ? utf8(u8"定番の進行") : juce::String();
+    if (note.isNotEmpty())
+        graphics.drawText(note, lines.removeFromRight(static_cast<int>(textSize * 7.0f)),
+                          juce::Justification::centredRight);
     graphics.setColour(textPrimary.withAlpha(0.78f));
     graphics.setFont(font(textSize));
     graphics.drawFittedText(pitchList(suggestion.chord, settings_.preferFlats), lines,
@@ -891,6 +896,29 @@ juce::String ChordingAudioProcessorEditor::roleDescription(const chording::Harmo
         case chording::HarmonicRole::colour: return utf8(u8"安定した着地点");
     }
     return {};
+}
+
+juce::String ChordingAudioProcessorEditor::suggestionDescription(
+    const chording::ChordSuggestion& suggestion, const bool flats)
+{
+    if (suggestion.reason == chording::SuggestionReason::inversion)
+        return utf8(u8"ベースを滑らかにつなぐ");
+    if (! suggestion.resolution.isValid())
+        return roleDescription(suggestion.role);
+
+    const auto target = chordName(suggestion.resolution, flats);
+    switch (suggestion.reason)
+    {
+        case chording::SuggestionReason::suspension: return target + utf8(u8" へ進む前のタメ");
+        case chording::SuggestionReason::secondaryDominant: return target + utf8(u8" へ強く向かう");
+        case chording::SuggestionReason::relatedTwo: return target + utf8(u8" と組むツーファイブ");
+        case chording::SuggestionReason::passing: return target + utf8(u8" へ半音でつなぐ");
+        case chording::SuggestionReason::borrowed: return utf8(u8"キー外の響きから ") + target + utf8(u8" へ");
+        case chording::SuggestionReason::tritoneSubstitute: return utf8(u8"裏コードで ") + target + utf8(u8" へ");
+        case chording::SuggestionReason::diatonic:
+        case chording::SuggestionReason::inversion: break;
+    }
+    return target + utf8(u8" へ向かう");
 }
 
 // Notes in ascending order from the root, the way a chord is usually spelled.
