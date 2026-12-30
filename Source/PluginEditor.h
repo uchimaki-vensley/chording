@@ -83,6 +83,7 @@ private:
     static juce::String keyName(const chording::KeySignature&, bool flats);
     static juce::String roleText(chording::HarmonicRole);
     static juce::String roleDescription(chording::HarmonicRole);
+    static juce::String suggestionDescription(const chording::ChordSuggestion&, bool flats);
     static juce::String pitchList(const chording::ChordResult&, bool flats);
 
     ChordingAudioProcessor& processor_;
