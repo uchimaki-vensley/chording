@@ -113,6 +113,72 @@ void testSpelling()
                     }
 }
 
+void testDegrees()
+{
+    using Q = ChordQuality;
+    const auto degree = [](const int key, const ScaleMode mode, const ChordResult& item,
+                           const Notation notation = Notation::automatic)
+    {
+        return NoteSpelling(notation, { key, mode, 1.0f }).degree(item);
+    };
+    struct Case { int interval; Q quality; int bassInterval; const char* expected; };
+    const auto check = [&](const ScaleMode mode, const std::vector<Case>& cases)
+    {
+        // The same progression reads the same in every key.
+        for (int key = 0; key < 12; ++key)
+            for (const auto& item : cases)
+                expectEqual<std::string>(item.expected,
+                    degree(key, mode, chord((key + item.interval) % 12, item.quality, (key + item.bassInterval) % 12)),
+                    "Degree");
+    };
+    check(ScaleMode::major, {
+        { 0, Q::major, 0, "I" }, { 2, Q::minor7, 2, "IIm7" }, { 4, Q::minor, 4, "IIIm" },
+        { 5, Q::major7, 5, "IVmaj7" }, { 7, Q::dominant7, 7, "V7" }, { 9, Q::minor, 9, "VIm" },
+        { 11, Q::halfDiminished7, 11, "VIIm7b5" }, { 4, Q::dominant7, 4, "III7" }, { 5, Q::minor, 5, "IVm" },
+        { 10, Q::major, 10, "bVII" }, { 8, Q::major, 8, "bVI" }, { 3, Q::major, 3, "bIII" },
+        { 1, Q::dominant7, 1, "bII7" }, { 1, Q::diminished7, 1, "#Idim7" }, { 6, Q::halfDiminished7, 6, "#IVm7b5" },
+        { 8, Q::diminished7, 8, "#Vdim7" }, { 0, Q::major, 4, "I/III" }, { 7, Q::major, 11, "V/VII" },
+        { 7, Q::dominant7, 5, "V7/IV" }, { 2, Q::major, 6, "II/#IV" }, { 10, Q::major, 2, "bVII/II" },
+    });
+    check(ScaleMode::minor, {
+        { 0, Q::minor, 0, "Im" }, { 2, Q::halfDiminished7, 2, "IIm7b5" }, { 3, Q::major, 3, "bIII" },
+        { 5, Q::minor, 5, "IVm" }, { 7, Q::dominant7, 7, "V7" }, { 8, Q::major, 8, "bVI" },
+        { 10, Q::major, 10, "bVII" }, { 11, Q::diminished7, 11, "VIIdim7" }, { 0, Q::minor, 3, "Im/bIII" },
+    });
+    expectEqual<std::string>("bVII", degree(0, ScaleMode::major, chord(10, Q::major), Notation::sharps),
+                             "Degrees ignore the notation");
+    expectEqual<std::string>("", degree(0, ScaleMode::major, {}), "Degree of an invalid chord");
+
+    // Every root, quality and bass must give a numeral that stands for the right semitone.
+    const auto semitone = [](std::string text)
+    {
+        auto offset = 0;
+        if (text.front() == 'b' || text.front() == '#')
+        {
+            offset = text.front() == 'b' ? -1 : 1;
+            text.erase(0, 1);
+        }
+        const std::vector<std::string> names { "I", "", "II", "", "III", "IV", "", "V", "", "VI", "", "VII" };
+        const auto found = std::find(names.begin(), names.end(), text);
+        expectEqual(true, found != names.end(), "Known numeral " + text);
+        return (static_cast<int>(found - names.begin()) + offset + 12) % 12;
+    };
+    for (const auto mode : { ScaleMode::major, ScaleMode::minor })
+        for (int root = 0; root < 12; ++root)
+            for (int quality = 1; quality <= static_cast<int>(Q::minorAdd9); ++quality)
+                for (int bass = 0; bass < 12; ++bass)
+                {
+                    const auto item = chord(root, static_cast<Q>(quality), bass);
+                    const auto text = degree(0, mode, item);
+                    const auto slash = text.rfind('/');
+                    if (bass != root)
+                        expectEqual(bass, semitone(text.substr(slash + 1)), "Bass numeral of " + text);
+                    auto rootText = text.substr(0, bass != root ? slash : text.size());
+                    rootText.resize(rootText.size() - ChordDetector::qualitySuffix(item.quality).size());
+                    expectEqual(root, semitone(rootText), "Root numeral of " + text);
+                }
+}
+
 struct Note { int start; int length; int pitch; };
 
 // A small independent reader, so the test does not trust the writer's own arithmetic.
@@ -220,6 +286,7 @@ void testMidi()
 int main()
 {
     testSpelling();
+    testDegrees();
     testMidi();
     std::cout << "Notation and MIDI tests passed\n";
     return EXIT_SUCCESS;

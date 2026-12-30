@@ -115,6 +115,7 @@ private:
     [[nodiscard]] bool writeProgression(const juce::File&) const;
 
     [[nodiscard]] juce::String chordName(const chording::ChordResult&) const;
+    [[nodiscard]] juce::String degreeName(const chording::ChordResult&) const;
     [[nodiscard]] static juce::String keyName(const chording::KeySignature&, chording::Notation);
     static juce::String roleText(chording::HarmonicRole);
     static juce::String roleDescription(chording::HarmonicRole);

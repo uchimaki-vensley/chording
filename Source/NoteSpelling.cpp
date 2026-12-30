@@ -34,7 +34,8 @@ bool isDiminished(const ChordQuality quality) noexcept
         || quality == ChordQuality::halfDiminished7;
 }
 
-int rootFifths(const int root, const ChordQuality quality, const KeySignature key) noexcept
+// Steps along the line of fifths from the tonic to the root of a chord.
+int rootSteps(const int root, const ChordQuality quality, const KeySignature key) noexcept
 {
     const auto interval = (root - key.root + 12) % 12;
     auto steps = plainSteps[static_cast<std::size_t>(interval)];
@@ -43,7 +44,26 @@ int rootFifths(const int root, const ChordQuality quality, const KeySignature ke
         || (key.mode == ScaleMode::major && (interval == 3 || interval == 8 || interval == 10));
     if (outside && isDiminished(quality))
         steps += 12;
-    return tonicFifths(key.root, key.mode) + steps;
+    return steps;
+}
+
+int rootFifths(const int root, const ChordQuality quality, const KeySignature key) noexcept
+{
+    return tonicFifths(key.root, key.mode) + rootSteps(root, quality, key);
+}
+
+// IV is one step below the tonic and VII five above it. Seven steps further up is the same
+// numeral raised by a semitone.
+std::string numeral(int steps)
+{
+    constexpr std::array names { "IV", "I", "V", "II", "VI", "III", "VII" };
+    // Doubly altered degrees get their plain name, as note names do.
+    if (steps < -8) steps += 12;
+    if (steps > 12) steps -= 12;
+    const auto position = steps + 8;
+    const auto accidental = position / 7 - 1;
+    return (accidental < 0 ? "b" : accidental > 0 ? "#" : "")
+        + std::string(names[static_cast<std::size_t>(position % 7)]);
 }
 
 int intervalFifths(const int interval, const ChordQuality quality) noexcept
@@ -90,6 +110,17 @@ std::string NoteSpelling::chord(const ChordResult& chord) const
     name += ChordDetector::qualitySuffix(chord.quality);
     if (chord.bass >= 0 && chord.bass != chord.root)
         name += "/" + note(chord.bass, chord);
+    return name;
+}
+
+std::string NoteSpelling::degree(const ChordResult& chord) const
+{
+    if (! chord.isValid())
+        return {};
+    const auto root = rootSteps(chord.root, chord.quality, key_);
+    auto name = numeral(root) + ChordDetector::qualitySuffix(chord.quality);
+    if (chord.bass >= 0 && chord.bass != chord.root)
+        name += "/" + numeral(root + intervalFifths((chord.bass - chord.root + 12) % 12, chord.quality));
     return name;
 }
 

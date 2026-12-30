@@ -28,7 +28,7 @@ juce::String utf8(const char8_t (&text)[size])
 }
 
 constexpr int margin = 24;
-constexpr int chipHeight = 40;
+constexpr int chipHeight = 50;
 constexpr int chipGap = 8;
 
 juce::Font font(const float size, const int style = juce::Font::plain)
@@ -590,9 +590,14 @@ void ChordingAudioProcessorEditor::paintCurrentChord(juce::Graphics& graphics) c
     graphics.drawText(name, block, juce::Justification::centredLeft, false);
 
     graphics.setColour(textPrimary.withAlpha(held ? 1.0f : 0.6f));
+    auto notesLine = details.withHeight(28);
+    const auto degree = degreeName(displayedChord_);
+    const auto degreeFont = font(23.0f, juce::Font::bold);
+    graphics.setFont(degreeFont);
+    graphics.drawText(degree, notesLine, juce::Justification::centredLeft);
+    notesLine.removeFromLeft(juce::roundToInt(juce::GlyphArrangement::getStringWidth(degreeFont, degree)) + 18);
     graphics.setFont(font(23.0f));
-    graphics.drawText(pitchList(displayedChord_), details.withHeight(28),
-                      juce::Justification::centredLeft);
+    graphics.drawFittedText(pitchList(displayedChord_), notesLine, juce::Justification::centredLeft, 1);
     graphics.setColour(textMuted);
     graphics.setFont(font(18.0f));
     graphics.drawText(alternativeText, details.withTrimmedTop(30), juce::Justification::centredLeft);
@@ -736,9 +741,18 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
     const auto nameSize = std::clamp(static_cast<float>(row.getHeight()) * 0.55f, 26.0f, 58.0f);
     const auto nameArea = content.removeFromLeft(std::max(160, content.getWidth() * 34 / 100));
     const auto name = chordName(suggestion.chord);
+    const auto degreeSize = std::clamp(static_cast<float>(row.getHeight()) * 0.25f, 16.0f, 24.0f);
+    // The degree sits under the name; the pair is centred in the row.
+    auto nameBlock = nameArea.withSizeKeepingCentre(
+        nameArea.getWidth(), std::min(row.getHeight() - 4, static_cast<int>(nameSize + degreeSize)));
+    const auto degreeArea = nameBlock.removeFromBottom(static_cast<int>(degreeSize) + 1);
+    const auto degree = degreeName(suggestion.chord);
+    graphics.setColour(textMuted);
+    graphics.setFont(fittedFont(degree, degreeSize, static_cast<float>(degreeArea.getWidth())));
+    graphics.drawText(degree, degreeArea, juce::Justification::centredLeft, false);
     graphics.setColour(style.name);
     graphics.setFont(fittedFont(name, nameSize, static_cast<float>(nameArea.getWidth()), juce::Font::bold));
-    graphics.drawText(name, nameArea, juce::Justification::centredLeft, false);
+    graphics.drawText(name, nameBlock, juce::Justification::centredLeft, false);
     content.removeFromLeft(12);
 
     const auto textSize = std::clamp(static_cast<float>(row.getHeight()) * 0.24f, 17.0f, 24.0f);
@@ -799,18 +813,23 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
     struct Chip
     {
         juce::String name;
+        juce::String degree;
         int row;
         int x;
         int width;
     };
     const auto chipFont = font(21.0f, juce::Font::bold);
+    const auto degreeFont = font(16.0f);
     std::vector<int> widths;
     std::vector<juce::String> names;
+    std::vector<juce::String> degrees;
     for (const auto& chord : progression_)
     {
         names.push_back(chordName(chord));
-        widths.push_back(std::max(56, juce::roundToInt(
-            juce::GlyphArrangement::getStringWidth(chipFont, names.back())) + 28));
+        degrees.push_back(degreeName(chord));
+        const auto textWidth = std::max(juce::GlyphArrangement::getStringWidth(chipFont, names.back()),
+                                        juce::GlyphArrangement::getStringWidth(degreeFont, degrees.back()));
+        widths.push_back(std::max(56, juce::roundToInt(textWidth) + 28));
     }
 
     // Lays the chips out in reading order from the given chord; empty when they do not all fit.
@@ -829,7 +848,7 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
                 if (++row >= rowCount)
                     return std::vector<Chip> {};
             }
-            chips.push_back({ names[index], row, x, widths[index] });
+            chips.push_back({ names[index], degrees[index], row, x, widths[index] });
             x += widths[index] + chipGap;
         }
         return chips;
@@ -845,7 +864,6 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
         graphics.setFont(font(21.0f));
         graphics.drawText(utf8(u8"…"), chipArea_.withSize(20, chipHeight), juce::Justification::centredLeft, false);
     }
-    graphics.setFont(chipFont);
     for (std::size_t index = 0; index < chips.size(); ++index)
     {
         const auto& chip = chips[index];
@@ -855,8 +873,13 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
         const auto latest = index + 1 == chips.size();
         graphics.setColour(latest ? mint.withAlpha(0.18f) : panelRaised);
         graphics.fillRoundedRectangle(area.toFloat(), 5.0f);
+        auto text = area.reduced(0, 5);
+        graphics.setColour(textMuted);
+        graphics.setFont(degreeFont);
+        graphics.drawText(chip.degree, text.removeFromBottom(17), juce::Justification::centred, false);
         graphics.setColour(latest ? mint : textPrimary);
-        graphics.drawText(chip.name, area, juce::Justification::centred, false);
+        graphics.setFont(chipFont);
+        graphics.drawText(chip.name, text, juce::Justification::centred, false);
     }
 }
 
@@ -954,6 +977,11 @@ bool ChordingAudioProcessorEditor::writeProgression(const juce::File& file) cons
 juce::String ChordingAudioProcessorEditor::chordName(const chording::ChordResult& chord) const
 {
     return juce::String(spelling_.chord(chord));
+}
+
+juce::String ChordingAudioProcessorEditor::degreeName(const chording::ChordResult& chord) const
+{
+    return juce::String(spelling_.degree(chord));
 }
 
 juce::String ChordingAudioProcessorEditor::keyName(const chording::KeySignature& key,

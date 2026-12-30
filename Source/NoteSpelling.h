@@ -21,6 +21,9 @@ public:
     [[nodiscard]] std::string chord(const ChordResult& chord) const;
     // The name of a pitch class as a member of the chord, or of the key if the chord is invalid.
     [[nodiscard]] std::string note(int pitchClass, const ChordResult& chord = {}) const;
+    // The chord's place in the key, such as IIm7, bVII or V7/IV. Counted from the major scale
+    // on the tonic in both modes, so A minor has F as bVI. Does not depend on the notation.
+    [[nodiscard]] std::string degree(const ChordResult& chord) const;
     [[nodiscard]] static std::string tonic(int root, ScaleMode mode, Notation notation);
 
 private:
