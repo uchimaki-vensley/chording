@@ -69,6 +69,8 @@ public:
     [[nodiscard]] static std::uint16_t pitchClassMaskFor(int root, ChordQuality quality) noexcept;
     [[nodiscard]] static std::string format(const ChordResult& chord,
                                             bool preferFlats);
+    // What follows the root in a chord name, such as "m7b5".
+    [[nodiscard]] static std::string qualitySuffix(ChordQuality quality);
     [[nodiscard]] static std::string pitchClassName(int pitchClass,
                                                     bool preferFlats);
 };

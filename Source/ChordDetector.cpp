@@ -212,6 +212,11 @@ std::string ChordDetector::format(const ChordResult& chord, const bool preferFla
     return name;
 }
 
+std::string ChordDetector::qualitySuffix(const ChordQuality quality)
+{
+    return std::string(suffixFor(quality));
+}
+
 std::string ChordDetector::pitchClassName(const int pitchClass, const bool preferFlats)
 {
     if (pitchClass < 0 || pitchClass >= 12)

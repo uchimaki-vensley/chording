@@ -170,7 +170,7 @@ void ChordingAudioProcessor::undoProgression()
 ChordingAudioProcessor::Settings ChordingAudioProcessor::getSettings() const noexcept
 {
     return {
-        preferFlats_.load(std::memory_order_relaxed),
+        static_cast<chording::Notation>(notation_.load(std::memory_order_relaxed)),
         automaticKey_.load(std::memory_order_relaxed),
         keyRoot_.load(std::memory_order_relaxed),
         static_cast<chording::ScaleMode>(keyMode_.load(std::memory_order_relaxed)),
@@ -182,7 +182,7 @@ ChordingAudioProcessor::Settings ChordingAudioProcessor::getSettings() const noe
 
 void ChordingAudioProcessor::setSettings(const Settings& settings) noexcept
 {
-    preferFlats_.store(settings.preferFlats, std::memory_order_relaxed);
+    notation_.store(static_cast<int>(settings.notation), std::memory_order_relaxed);
     automaticKey_.store(settings.automaticKey, std::memory_order_relaxed);
     keyRoot_.store(std::clamp(settings.keyRoot, 0, 11), std::memory_order_relaxed);
     keyMode_.store(static_cast<int>(settings.keyMode), std::memory_order_relaxed);
@@ -239,7 +239,9 @@ void ChordingAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     const auto settings = getSettings();
     juce::XmlElement state("CHORDING_STATE");
     state.setAttribute("version", 1);
-    state.setAttribute("flats", settings.preferFlats);
+    state.setAttribute("notation", static_cast<int>(settings.notation));
+    // Versions up to 0.2.0 only read this one.
+    state.setAttribute("flats", settings.notation == chording::Notation::flats);
     state.setAttribute("autoKey", settings.automaticKey);
     state.setAttribute("keyRoot", settings.keyRoot);
     state.setAttribute("keyMode", static_cast<int>(settings.keyMode));
@@ -268,7 +270,12 @@ void ChordingAudioProcessor::setStateInformation(const void* data, const int siz
         return;
 
     auto settings = getSettings();
-    settings.preferFlats = state->getBoolAttribute("flats", false);
+    // Projects without the attribute only stored flats or not, and sharps were the default
+    // rather than a choice, so those switch to automatic.
+    const auto olderNotation = state->getBoolAttribute("flats", false) ? chording::Notation::flats
+                                                                      : chording::Notation::automatic;
+    settings.notation = static_cast<chording::Notation>(
+        std::clamp(state->getIntAttribute("notation", static_cast<int>(olderNotation)), 0, 2));
     settings.automaticKey = state->getBoolAttribute("autoKey", true);
     settings.keyRoot = state->getIntAttribute("keyRoot", 0);
     settings.keyMode = static_cast<chording::ScaleMode>(
