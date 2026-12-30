@@ -27,11 +27,28 @@ struct KeySignature
     float confidence = 0.0f;
 };
 
+// Why the chord is in the list, for showing next to its role.
+enum class SuggestionReason : std::uint8_t
+{
+    diatonic,          // One of the seven chords of the key
+    suspension,        // Sus4 that delays the chord on the same root
+    inversion,         // Slash chord that keeps the bass line moving
+    secondaryDominant, // Dominant of a chord other than the tonic
+    relatedTwo,        // Minor chord that starts a ii-V towards another chord
+    passing,           // Chord that connects two neighbours by semitone
+    borrowed,          // From the parallel key
+    tritoneSubstitute  // Dominant a semitone above the tonic, in place of V7
+};
+
 struct ChordSuggestion
 {
     ChordResult chord;
     HarmonicRole role = HarmonicRole::colour;
     float score = 0.0f;
+    SuggestionReason reason = SuggestionReason::diatonic;
+    ChordResult resolution;         // Where the chord wants to go; invalid if nowhere in particular.
+    bool commonProgression = false; // Continues a well-known progression.
+    bool repeatsHistory = false;    // Followed the same chords earlier in the history.
 };
 
 // How strongly a suggestion is recommended relative to the others in the same list.
