@@ -5,15 +5,17 @@
 namespace
 {
 const auto background = juce::Colour::fromRGB(18, 20, 21);
-const auto panel = juce::Colour::fromRGB(29, 32, 33);
+const auto panel = juce::Colour::fromRGB(27, 30, 31);
 const auto panelRaised = juce::Colour::fromRGB(38, 42, 43);
+const auto outline = juce::Colour::fromRGB(62, 68, 68);
+const auto whiteKey = juce::Colour::fromRGB(70, 76, 77);
 const auto textPrimary = juce::Colour::fromRGB(241, 239, 233);
 const auto textMuted = juce::Colour::fromRGB(157, 163, 162);
 const auto mint = juce::Colour::fromRGB(79, 211, 180);
 const auto amber = juce::Colour::fromRGB(242, 180, 82);
 const auto coral = juce::Colour::fromRGB(239, 116, 101);
-// Recommendation levels use a blue scale so they stay apart from the mint
-// selection highlight and the amber/coral role labels.
+// Mint always means "sounding now" and blue always means "what could come next":
+// the recommendation levels and the previewed notes on the keyboard share it.
 const auto recommend = juce::Colour::fromRGB(102, 156, 255);
 
 template <std::size_t size>
@@ -22,6 +24,10 @@ juce::String utf8(const char8_t (&text)[size])
     return juce::String::fromUTF8(reinterpret_cast<const char*>(text),
                                   static_cast<int>(size - 1));
 }
+
+constexpr int margin = 24;
+constexpr int chipHeight = 40;
+constexpr int chipGap = 8;
 
 juce::Font font(const float size, const int style = juce::Font::plain)
 {
@@ -54,69 +60,172 @@ LevelStyle levelStyle(const chording::RecommendationLevel level)
         case chording::RecommendationLevel::high:
             return { recommend, recommend.withAlpha(0.3f), textPrimary };
         case chording::RecommendationLevel::medium:
-            return { recommend.withAlpha(0.55f), recommend.withAlpha(0.11f), textPrimary.withAlpha(0.86f) };
+            return { recommend.withAlpha(0.6f), recommend.withAlpha(0.12f), textPrimary.withAlpha(0.88f) };
         case chording::RecommendationLevel::low:
         case chording::RecommendationLevel::none:
             break;
     }
-    return { juce::Colour::fromRGB(74, 80, 81), juce::Colours::transparentBlack, textMuted };
+    return { juce::Colour::fromRGB(84, 90, 91), juce::Colours::transparentBlack, textPrimary.withAlpha(0.68f) };
 }
 
-void drawPanel(juce::Graphics& graphics, const juce::Rectangle<int> bounds)
+juce::Colour roleColour(const chording::HarmonicRole role)
 {
-    graphics.setColour(panel);
-    graphics.fillRoundedRectangle(bounds.toFloat(), 6.0f);
-    graphics.setColour(juce::Colour::fromRGB(52, 56, 57));
-    graphics.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 6.0f, 1.0f);
+    if (role == chording::HarmonicRole::dominant) return amber;
+    if (role == chording::HarmonicRole::borrowed) return coral;
+    return textPrimary.withAlpha(0.86f);
+}
+
+bool isBlackKey(const int pitch)
+{
+    return pitch == 1 || pitch == 3 || pitch == 6 || pitch == 8 || pitch == 10;
+}
+
+// One octave drawn like a real keyboard: seven white keys with the black keys between them.
+juce::Rectangle<float> keyBounds(const juce::Rectangle<int> area, const int pitch)
+{
+    constexpr std::array whiteIndex { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
+    const auto bounds = area.toFloat();
+    const auto whiteWidth = bounds.getWidth() / 7.0f;
+    const auto left = bounds.getX() + whiteWidth * static_cast<float>(whiteIndex[static_cast<std::size_t>(pitch)]);
+    if (! isBlackKey(pitch))
+        return { left + 1.0f, bounds.getY(), whiteWidth - 2.0f, bounds.getHeight() };
+    const auto blackWidth = whiteWidth * 0.64f;
+    return { left + whiteWidth - blackWidth * 0.5f, bounds.getY(), blackWidth, bounds.getHeight() * 0.6f };
 }
 } // namespace
 
 ChordingAudioProcessorEditor::ChordingLookAndFeel::ChordingLookAndFeel()
 {
     setDefaultSansSerifTypefaceName("Yu Gothic UI");
-    setColour(juce::ComboBox::backgroundColourId, panelRaised);
     setColour(juce::ComboBox::textColourId, textPrimary);
-    setColour(juce::ComboBox::outlineColourId, juce::Colour::fromRGB(61, 66, 66));
-    setColour(juce::ComboBox::arrowColourId, mint);
     setColour(juce::PopupMenu::backgroundColourId, panelRaised);
     setColour(juce::PopupMenu::textColourId, textPrimary);
     setColour(juce::PopupMenu::highlightedBackgroundColourId, mint.withAlpha(0.22f));
-    setColour(juce::ToggleButton::textColourId, textPrimary);
-    setColour(juce::ToggleButton::tickColourId, mint);
-    setColour(juce::ToggleButton::tickDisabledColourId, textMuted);
+    setColour(juce::PopupMenu::highlightedTextColourId, textPrimary);
 }
 
 void ChordingAudioProcessorEditor::ChordingLookAndFeel::drawButtonBackground(
     juce::Graphics& graphics, juce::Button& button, const juce::Colour&,
     const bool highlighted, const bool down)
 {
-    auto colour = button.getToggleState() ? mint.withAlpha(0.24f) : panelRaised;
-    if (highlighted) colour = colour.brighter(0.08f);
-    if (down) colour = colour.darker(0.12f);
-    graphics.setColour(colour);
-    graphics.fillRoundedRectangle(button.getLocalBounds().toFloat(), 4.0f);
-    graphics.setColour(button.getToggleState() ? mint : juce::Colour::fromRGB(67, 72, 72));
-    graphics.drawRoundedRectangle(button.getLocalBounds().toFloat().reduced(0.5f), 4.0f, 1.0f);
+    const auto bounds = button.getLocalBounds().toFloat();
+    const auto enabled = button.isEnabled();
+    auto colour = button.getToggleState() ? coral.withAlpha(0.2f) : panelRaised;
+    if (highlighted && enabled) colour = colour.brighter(0.12f);
+    if (down) colour = colour.darker(0.15f);
+    graphics.setColour(colour.withMultipliedAlpha(enabled ? 1.0f : 0.45f));
+    graphics.fillRoundedRectangle(bounds, 5.0f);
+    if (button.getToggleState() || button.hasKeyboardFocus(false))
+    {
+        graphics.setColour(button.getToggleState() ? coral : textMuted);
+        graphics.drawRoundedRectangle(bounds.reduced(0.5f), 5.0f, 1.0f);
+    }
 }
 
 void ChordingAudioProcessorEditor::ChordingLookAndFeel::drawButtonText(
     juce::Graphics& graphics, juce::TextButton& button, bool, bool)
 {
-    graphics.setFont(font(13.0f, juce::Font::bold));
-    graphics.setColour(button.getToggleState() ? mint : textPrimary);
+    graphics.setFont(font(17.0f));
+    graphics.setColour(textPrimary.withMultipliedAlpha(button.isEnabled() ? 1.0f : 0.4f));
     graphics.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(8, 2),
                             juce::Justification::centred, 1);
 }
 
-ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcessor& processor)
-    : AudioProcessorEditor(&processor), processor_(processor)
+void ChordingAudioProcessorEditor::ChordingLookAndFeel::drawToggleButton(
+    juce::Graphics& graphics, juce::ToggleButton& button, const bool highlighted, bool)
+{
+    auto bounds = button.getLocalBounds();
+    const auto on = button.getToggleState();
+    const auto track = bounds.removeFromLeft(34).withSizeKeepingCentre(34, 18).toFloat();
+    graphics.setColour(on ? textPrimary : panelRaised.brighter(highlighted ? 0.15f : 0.0f));
+    graphics.fillRoundedRectangle(track, 9.0f);
+    graphics.setColour(on ? textPrimary : (button.hasKeyboardFocus(false) ? textMuted : outline));
+    graphics.drawRoundedRectangle(track.reduced(0.5f), 8.5f, 1.0f);
+    graphics.setColour(on ? background : textMuted);
+    graphics.fillEllipse(on ? track.getRight() - 15.0f : track.getX() + 3.0f, track.getY() + 3.0f, 12.0f, 12.0f);
+
+    graphics.setColour(on || highlighted ? textPrimary : textMuted);
+    graphics.setFont(font(17.0f));
+    graphics.drawText(button.getButtonText(), bounds.withTrimmedLeft(8), juce::Justification::centredLeft);
+}
+
+void ChordingAudioProcessorEditor::ChordingLookAndFeel::drawComboBox(
+    juce::Graphics& graphics, const int width, const int height, bool,
+    int, int, int, int, juce::ComboBox& combo)
+{
+    const auto bounds = juce::Rectangle<int>(width, height).toFloat();
+    const auto active = combo.isMouseOver(true) || combo.isPopupActive();
+    graphics.setColour(active ? panelRaised.brighter(0.12f) : panelRaised);
+    graphics.fillRoundedRectangle(bounds, 5.0f);
+    if (combo.hasKeyboardFocus(true))
+    {
+        graphics.setColour(textMuted);
+        graphics.drawRoundedRectangle(bounds.reduced(0.5f), 5.0f, 1.0f);
+    }
+
+    const auto centreX = bounds.getRight() - 15.0f;
+    const auto centreY = bounds.getCentreY();
+    juce::Path arrow;
+    arrow.startNewSubPath(centreX - 4.0f, centreY - 2.0f);
+    arrow.lineTo(centreX, centreY + 2.5f);
+    arrow.lineTo(centreX + 4.0f, centreY - 2.0f);
+    graphics.setColour(textMuted);
+    graphics.strokePath(arrow, juce::PathStrokeType(1.6f));
+}
+
+juce::Font ChordingAudioProcessorEditor::ChordingLookAndFeel::getComboBoxFont(juce::ComboBox&)
+{
+    return font(18.0f);
+}
+
+juce::Font ChordingAudioProcessorEditor::ChordingLookAndFeel::getPopupMenuFont()
+{
+    return font(18.0f);
+}
+
+void ChordingAudioProcessorEditor::ChordingLookAndFeel::positionComboBoxText(
+    juce::ComboBox& combo, juce::Label& label)
+{
+    label.setBounds(6, 0, combo.getWidth() - 30, combo.getHeight());
+    label.setFont(getComboBoxFont(combo));
+}
+
+ChordingAudioProcessorEditor::NotationSwitch::NotationSwitch() : juce::Button("notation")
+{
+    setClickingTogglesState(true);
+}
+
+void ChordingAudioProcessorEditor::NotationSwitch::paintButton(
+    juce::Graphics& graphics, const bool highlighted, bool)
+{
+    const auto bounds = getLocalBounds();
+    graphics.setColour(highlighted ? panelRaised.brighter(0.12f) : panelRaised);
+    graphics.fillRoundedRectangle(bounds.toFloat(), 5.0f);
+    if (hasKeyboardFocus(false))
+    {
+        graphics.setColour(textMuted);
+        graphics.drawRoundedRectangle(bounds.toFloat().reduced(0.5f), 5.0f, 1.0f);
+    }
+
+    auto sharp = bounds;
+    const auto flat = sharp.removeFromRight(bounds.getWidth() / 2);
+    const auto flats = getToggleState();
+    graphics.setColour(textPrimary.withAlpha(0.2f));
+    graphics.fillRoundedRectangle((flats ? flat : sharp).toFloat().reduced(3.0f), 3.5f);
+    graphics.setFont(font(18.0f));
+    graphics.setColour(flats ? textMuted : textPrimary);
+    graphics.drawText("C#", sharp, juce::Justification::centred);
+    graphics.setColour(flats ? textPrimary : textMuted);
+    graphics.drawText("Db", flat, juce::Justification::centred);
+}
+
+ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcessor& owner)
+    : AudioProcessorEditor(&owner), processor_(owner)
 {
     setLookAndFeel(&lookAndFeel_);
     setOpaque(true);
     setResizable(true, true);
     setResizeLimits(minimumWidth, minimumHeight, maximumWidth, maximumHeight);
-    setSize(defaultWidth, defaultHeight);
-
     for (auto* combo : { &keyBox_, &styleBox_, &moodBox_ })
     {
         combo->setJustificationType(juce::Justification::centredLeft);
@@ -135,7 +244,7 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
 
     borrowedToggle_.setButtonText(utf8(u8"借用和音"));
     pauseButton_.setButtonText(utf8(u8"一時停止"));
-    undoButton_.setButtonText(utf8(u8"元に戻す"));
+    undoButton_.setButtonText(utf8(u8"1つ取り消す"));
     clearButton_.setButtonText(utf8(u8"消去"));
     copyButton_.setButtonText(utf8(u8"コピー"));
 
@@ -147,7 +256,7 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
         addAndMakeVisible(*component);
 
     pauseButton_.setClickingTogglesState(true);
-    notationButton_.setClickingTogglesState(true);
+    notationButton_.setTitle(utf8(u8"シャープ／フラット表記"));
 
     keyBox_.onChange = [this] { applyControls(); };
     styleBox_.onChange = [this] { applyControls(); };
@@ -163,20 +272,33 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
         processor_.setCapturePaused(pauseButton_.getToggleState());
         pauseButton_.setButtonText(pauseButton_.getToggleState()
             ? utf8(u8"再開") : utf8(u8"一時停止"));
+        repaint();
     };
     undoButton_.onClick = [this] { processor_.undoProgression(); };
     clearButton_.onClick = [this] { processor_.clearProgression(); };
-    copyButton_.onClick = [this] { copyProgression(); };
+    copyButton_.onClick = [this]
+    {
+        copyProgression();
+        copyFeedbackTicks_ = timerHz * 3 / 2;
+        copyButton_.setButtonText(utf8(u8"コピーしました"));
+    };
+
+    // The processor keeps its paused state while the editor is closed.
+    if (processor_.isCapturePaused())
+    {
+        pauseButton_.setToggleState(true, juce::dontSendNotification);
+        pauseButton_.setButtonText(utf8(u8"再開"));
+    }
 
     settings_ = processor_.getSettings();
     notationButton_.setToggleState(settings_.preferFlats, juce::dontSendNotification);
-    notationButton_.setButtonText(settings_.preferFlats ? "FLAT" : "SHARP");
     borrowedToggle_.setToggleState(settings_.includeBorrowed, juce::dontSendNotification);
     styleBox_.setSelectedId(static_cast<int>(settings_.style) + 1, juce::dontSendNotification);
     moodBox_.setSelectedId(static_cast<int>(settings_.mood) + 1, juce::dontSendNotification);
     populateKeyMenu();
+    setSize(defaultWidth, defaultHeight);
     refreshModel();
-    startTimerHz(20);
+    startTimerHz(timerHz);
 }
 
 ChordingAudioProcessorEditor::~ChordingAudioProcessorEditor()
@@ -221,23 +343,35 @@ void ChordingAudioProcessorEditor::applyControls()
     settings_.mood = static_cast<chording::Mood>(std::max(0, moodBox_.getSelectedId() - 1));
     settings_.includeBorrowed = borrowedToggle_.getToggleState();
     settings_.preferFlats = notationButton_.getToggleState();
-    notationButton_.setButtonText(settings_.preferFlats ? "FLAT" : "SHARP");
     processor_.setSettings(settings_);
     refreshModel();
 }
 
 void ChordingAudioProcessorEditor::timerCallback()
 {
-    refreshModel();
+    if (copyFeedbackTicks_ > 0 && --copyFeedbackTicks_ == 0)
+        copyButton_.setButtonText(utf8(u8"コピー"));
+    refreshIfChanged();
+}
+
+void ChordingAudioProcessorEditor::refreshIfChanged()
+{
+    if (processor_.getCurrentChord() != currentChord_
+        || processor_.getActiveNoteCount() != activeNotes_
+        || processor_.getHistoryVersion() != historyVersion_
+        || processor_.getSettingsVersion() != settingsVersion_)
+        refreshModel();
 }
 
 void ChordingAudioProcessorEditor::refreshModel()
 {
+    // Versions are read before the data, so a change in between only causes one extra refresh.
+    historyVersion_ = processor_.getHistoryVersion();
+    settingsVersion_ = processor_.getSettingsVersion();
+    activeNotes_ = processor_.getActiveNoteCount();
     currentChord_ = processor_.getCurrentChord();
     progression_ = processor_.getProgression();
     settings_ = processor_.getSettings();
-    alternatives_ = chording::ChordDetector::detectAlternatives(currentChord_.pitchClassMask,
-                                                                 currentChord_.bass);
 
     auto keyHistory = progression_;
     if (currentChord_.isValid()
@@ -248,186 +382,249 @@ void ChordingAudioProcessorEditor::refreshModel()
         ? chording::HarmonyAdvisor::estimateKey(keyHistory)
         : chording::KeySignature { settings_.keyRoot, settings_.keyMode, 1.0f };
 
-    const auto sourceChord = currentChord_.isValid() ? currentChord_
+    displayedChord_ = currentChord_.isValid() ? currentChord_
         : (progression_.empty() ? chording::ChordResult {} : progression_.back());
-    suggestions_ = chording::HarmonyAdvisor::suggest(sourceChord, effectiveKey_, settings_.style,
+    alternatives_ = chording::ChordDetector::detectAlternatives(displayedChord_.pitchClassMask,
+                                                                 displayedChord_.bass);
+    suggestions_ = chording::HarmonyAdvisor::suggest(displayedChord_, effectiveKey_, settings_.style,
                                                       settings_.mood, settings_.includeBorrowed,
                                                       progression_);
     recommendationLevels_ = chording::HarmonyAdvisor::recommendationLevels(suggestions_);
+
+    // The selection follows its chord, not its row, and ends when the chord leaves the list.
+    if (std::none_of(suggestions_.begin(), suggestions_.end(),
+                     [this](const auto& item) { return item.chord == selectedChord_; }))
+        selectedChord_ = {};
+
+    updateHistoryButtons();
     repaint();
+}
+
+void ChordingAudioProcessorEditor::updateHistoryButtons()
+{
+    for (auto* button : { &undoButton_, &clearButton_, &copyButton_ })
+        button->setEnabled(! progression_.empty());
 }
 
 void ChordingAudioProcessorEditor::resized()
 {
-    auto header = getLocalBounds().reduced(24, 0).removeFromTop(64);
-    header.removeFromLeft(190);
+    auto bounds = getLocalBounds();
 
-    auto keyArea = header.removeFromLeft(206).reduced(0, 14);
-    keyLabelArea_ = keyArea.removeFromLeft(34);
-    keyBox_.setBounds(keyArea);
-    auto styleArea = header.removeFromLeft(174).reduced(0, 14);
-    styleLabelArea_ = styleArea.removeFromLeft(48);
-    styleBox_.setBounds(styleArea);
-    auto moodArea = header.removeFromLeft(160).reduced(0, 14);
-    moodLabelArea_ = moodArea.removeFromLeft(44);
-    moodBox_.setBounds(moodArea);
-    notationButton_.setBounds(header.removeFromRight(76).reduced(0, 14));
+    auto header = bounds.removeFromTop(68).reduced(margin, 16);
+    titleArea_ = header.removeFromLeft(124);
+    const auto placeCombo = [&header](juce::Rectangle<int>& label, juce::ComboBox& combo,
+                                      const int labelWidth, const int comboWidth)
+    {
+        label = header.removeFromLeft(labelWidth);
+        combo.setBounds(header.removeFromLeft(comboWidth));
+        header.removeFromLeft(20);
+    };
+    placeCombo(keyLabelArea_, keyBox_, 34, 122);
+    placeCombo(styleLabelArea_, styleBox_, 62, 122);
+    placeCombo(moodLabelArea_, moodBox_, 38, 110);
+    borrowedToggle_.setBounds(header.removeFromLeft(110));
+    notationButton_.setBounds(header.removeFromRight(88));
 
-    auto bottom = getLocalBounds().reduced(24, 0).removeFromBottom(64).reduced(0, 12);
-    borrowedToggle_.setBounds(bottom.removeFromLeft(110));
-    bottom.removeFromLeft(12);
-    pauseButton_.setBounds(bottom.removeFromLeft(92));
-    bottom.removeFromLeft(8);
-    undoButton_.setBounds(bottom.removeFromLeft(92));
-    bottom.removeFromLeft(8);
-    clearButton_.setBounds(bottom.removeFromLeft(72));
-    copyButton_.setBounds(bottom.removeFromRight(92));
+    // Taller windows show a second row of history before the rest grows.
+    const auto chipRows = getHeight() >= 820 ? 2 : 1;
+    progressionArea_ = bounds.removeFromBottom(60 + chipRows * chipHeight + (chipRows - 1) * chipGap + 18);
+    auto progression = progressionArea_.reduced(margin, 0).withTrimmedBottom(18);
+    progressionHeading_ = progression.removeFromTop(60).reduced(0, 14);
+    chipArea_ = progression;
+    auto actions = progressionHeading_;
+    copyButton_.setBounds(actions.removeFromRight(124));
+    actions.removeFromRight(8);
+    clearButton_.setBounds(actions.removeFromRight(72));
+    actions.removeFromRight(8);
+    undoButton_.setBounds(actions.removeFromRight(116));
+    actions.removeFromRight(24);
+    pauseButton_.setBounds(actions.removeFromRight(92));
+
+    auto content = bounds.reduced(margin, 0).withTrimmedBottom(16);
+    currentArea_ = content.removeFromLeft(std::clamp(content.getWidth() * 44 / 100, 410, 640));
+    content.removeFromLeft(32);
+    suggestionsArea_ = content;
+
+    keyboardArea_ = currentArea_;
+    keyboardArea_ = keyboardArea_.removeFromBottom(std::clamp(currentArea_.getHeight() * 36 / 100, 140, 240));
+
+    auto rows = suggestionsArea_.withTrimmedTop(38);
+    constexpr auto rowGap = 5;
+    constexpr auto count = static_cast<int>(suggestionCount);
+    const auto rowHeight = (rows.getHeight() - rowGap * (count - 1)) / count;
+    for (auto& row : suggestionRows_)
+    {
+        row = rows.removeFromTop(rowHeight);
+        rows.removeFromTop(rowGap);
+    }
 }
 
 void ChordingAudioProcessorEditor::paint(juce::Graphics& graphics)
 {
     graphics.fillAll(background);
-    auto bounds = getLocalBounds();
+    paintHeader(graphics);
+    paintCurrentChord(graphics);
+    paintKeyboard(graphics);
+    paintSuggestions(graphics);
+    paintProgression(graphics);
+}
 
+void ChordingAudioProcessorEditor::paintHeader(juce::Graphics& graphics) const
+{
     graphics.setColour(textPrimary);
-    graphics.setFont(font(19.0f, juce::Font::bold));
-    graphics.drawText("CHORDING", 24, 12, 160, 24, juce::Justification::centredLeft);
+    graphics.setFont(font(26.0f, juce::Font::bold));
+    graphics.drawText("Chording", titleArea_, juce::Justification::centredLeft);
+
     graphics.setColour(textMuted);
-    graphics.setFont(font(10.0f, juce::Font::bold));
-    graphics.drawText("MIDI HARMONY GUIDE", 24, 36, 160, 16, juce::Justification::centredLeft);
+    graphics.setFont(font(17.0f));
     graphics.drawText(utf8(u8"キー"), keyLabelArea_, juce::Justification::centredLeft);
     graphics.drawText(utf8(u8"スタイル"), styleLabelArea_, juce::Justification::centredLeft);
     graphics.drawText(utf8(u8"印象"), moodLabelArea_, juce::Justification::centredLeft);
+}
 
-    auto content = bounds.reduced(24, 0);
-    content.removeFromTop(72);
-    content.removeFromBottom(64);
-    auto left = content.removeFromLeft(std::clamp(content.getWidth() * 44 / 100, 420, 520));
-    content.removeFromLeft(14);
-    auto right = content;
-    drawPanel(graphics, left);
+void ChordingAudioProcessorEditor::paintCurrentChord(juce::Graphics& graphics) const
+{
+    auto area = currentArea_.withBottom(keyboardArea_.getY() - 16);
+    const auto held = currentChord_.isValid();
+    const auto known = displayedChord_.isValid();
 
-    graphics.setColour(textMuted);
-    graphics.setFont(font(13.0f, juce::Font::bold));
-    graphics.drawText(utf8(u8"現在のコード"), left.getX() + 20, left.getY() + 16,
-                      left.getWidth() - 40, 22, juce::Justification::centredLeft);
+    auto heading = area.removeFromTop(26);
+    graphics.setFont(font(18.0f, juce::Font::bold));
+    graphics.setColour(textPrimary);
+    graphics.drawText(known && ! held ? utf8(u8"直前のコード") : utf8(u8"現在のコード"), heading,
+                      juce::Justification::centredLeft);
+    if (held)
+    {
+        // Certain detections stay quiet; doubtful ones are worth noticing.
+        const auto percent = juce::roundToInt(currentChord_.confidence * 100.0f);
+        graphics.setColour(percent < 80 ? amber : textMuted);
+        graphics.setFont(font(17.0f));
+        graphics.drawText(utf8(u8"判定 ") + juce::String(percent) + "%", heading,
+                          juce::Justification::centredRight);
+    }
 
-    // At least 88px tall for typical names; only names wider than the panel shrink.
-    const auto chordFontSize = std::clamp(static_cast<float>(left.getWidth()) * 0.2f, 88.0f, 104.0f);
-    const auto currentName = chordName(currentChord_, settings_.preferFlats);
-    const auto nameArea = juce::Rectangle<int>(left.getX() + 20, left.getY() + 44, left.getWidth() - 40,
-                                               static_cast<int>(chordFontSize) + 16);
-    graphics.setColour(currentChord_.isValid() ? mint : textMuted);
-    graphics.setFont(fittedFont(currentName, chordFontSize, static_cast<float>(nameArea.getWidth()),
-                                juce::Font::bold));
-    graphics.drawText(currentName, nameArea, juce::Justification::centredLeft, false);
+    if (! known)
+    {
+        graphics.setColour(textMuted);
+        graphics.setFont(font(24.0f));
+        graphics.drawText(utf8(u8"鍵盤でコードを弾いてください"), area, juce::Justification::centredLeft);
+        return;
+    }
 
-    graphics.setColour(textMuted);
-    graphics.setFont(font(14.0f));
-    auto alternativeText = utf8(u8"別解  ");
-    auto alternativeCount = 0;
+    juce::String alternativeText;
     for (std::size_t index = 1; index < alternatives_.size(); ++index)
     {
         if (! alternatives_[index].isValid())
             continue;
-        if (alternativeCount++ > 0) alternativeText += "  /  ";
-        alternativeText += chordName(alternatives_[index], settings_.preferFlats);
+        alternativeText += (alternativeText.isEmpty() ? utf8(u8"別解  ") : juce::String("   "))
+            + chordName(alternatives_[index], settings_.preferFlats);
     }
-    graphics.drawFittedText(alternativeCount == 0 ? utf8(u8"別解  --") : alternativeText,
-                            left.getX() + 20, nameArea.getBottom() + 6, left.getWidth() - 40, 24,
-                            juce::Justification::centredLeft, 1);
+    // At least 88px tall for typical names; only names wider than the area shrink.
+    const auto size = std::clamp(static_cast<float>(area.getHeight() - 60) * 0.9f, 88.0f, 210.0f);
+    // The name, its notes and the alternatives stay together as one block.
+    constexpr auto detailHeight = 60;
+    auto block = area.withSizeKeepingCentre(area.getWidth(),
+                                            std::min(area.getHeight(), static_cast<int>(size) + detailHeight));
+    const auto details = block.removeFromBottom(detailHeight);
+    const auto name = chordName(displayedChord_, settings_.preferFlats);
+    graphics.setColour(held ? mint : mint.withAlpha(0.45f));
+    graphics.setFont(fittedFont(name, size, static_cast<float>(block.getWidth()), juce::Font::bold));
+    graphics.drawText(name, block, juce::Justification::centredLeft, false);
 
-    const auto confidence = currentChord_.isValid() ? currentChord_.confidence : 0.0f;
-    auto meter = juce::Rectangle<int>(left.getX() + 20, nameArea.getBottom() + 48, left.getWidth() - 40, 5);
-    graphics.setColour(panelRaised);
-    graphics.fillRoundedRectangle(meter.toFloat(), 2.0f);
-    graphics.setColour(amber);
-    graphics.fillRoundedRectangle(meter.withWidth(static_cast<int>(meter.getWidth() * confidence)).toFloat(), 2.0f);
-    graphics.setColour(textMuted);
-    graphics.drawText(utf8(u8"判定 ") + juce::String(static_cast<int>(confidence * 100.0f)) + "%",
-                      meter.getX(), meter.getBottom() + 7, meter.getWidth(), 20,
-                      juce::Justification::centredRight);
-
-    auto keyboard = juce::Rectangle<int>(left.getX() + 20, left.getBottom() - 118,
-                                         left.getWidth() - 40, 52);
-    for (int pitch = 0; pitch < 12; ++pitch)
-    {
-        auto key = juce::Rectangle<int>(keyboard.getX() + pitch * keyboard.getWidth() / 12,
-                                        keyboard.getY(), keyboard.getWidth() / 12 - 2,
-                                        keyboard.getHeight());
-        const auto active = (currentChord_.pitchClassMask & (1u << pitch)) != 0;
-        graphics.setColour(active ? mint : panelRaised);
-        graphics.fillRoundedRectangle(key.toFloat(), 3.0f);
-        graphics.setColour(active ? background : textMuted);
-        graphics.setFont(font(10.0f, active ? juce::Font::bold : juce::Font::plain));
-        graphics.drawFittedText(juce::String(chording::ChordDetector::pitchClassName(
-                                    pitch, settings_.preferFlats)), key.reduced(2),
-                                juce::Justification::centred, 1);
-    }
-    graphics.setColour(textMuted);
-    graphics.setFont(font(11.0f));
-    graphics.drawText(utf8(u8"入力ノート ") + juce::String(processor_.getActiveNoteCount()),
-                      left.getX() + 20, keyboard.getBottom() + 12, left.getWidth() - 40, 20,
+    graphics.setColour(textPrimary.withAlpha(held ? 1.0f : 0.6f));
+    graphics.setFont(font(23.0f));
+    graphics.drawText(pitchList(displayedChord_, settings_.preferFlats), details.withHeight(28),
                       juce::Justification::centredLeft);
-
-    // Suggestions get the remaining height so all six rows stay large without scrolling.
-    auto historyPanel = right.removeFromTop(std::clamp(right.getHeight() * 30 / 100, 142, 220));
-    right.removeFromTop(14);
-    auto suggestionsPanel = right;
-    drawPanel(graphics, historyPanel);
-    drawPanel(graphics, suggestionsPanel);
-
-    graphics.setColour(textPrimary);
-    graphics.setFont(font(14.0f, juce::Font::bold));
-    graphics.drawText(utf8(u8"進行履歴"), historyPanel.getX() + 18, historyPanel.getY() + 14,
-                      100, 22, juce::Justification::centredLeft);
     graphics.setColour(textMuted);
-    graphics.setFont(font(11.0f));
-    graphics.drawText(juce::String(progression_.size()) + " chords", historyPanel.getRight() - 100,
-                      historyPanel.getY() + 14, 82, 22, juce::Justification::centredRight);
+    graphics.setFont(font(18.0f));
+    graphics.drawText(alternativeText, details.withTrimmedTop(30), juce::Justification::centredLeft);
+}
 
-    constexpr auto chipWidth = 100;
-    constexpr auto chipGap = 7;
-    const auto chipLeft = historyPanel.getX() + 18;
-    const auto chipTop = historyPanel.getY() + 48;
-    const auto chipColumns = std::max(1, (historyPanel.getWidth() - 36 + chipGap)
-                                         / (chipWidth + chipGap));
-    const auto chipRows = std::max(1, (historyPanel.getHeight() - 58) / 38);
-    const auto chipCapacity = static_cast<std::size_t>(chipColumns * chipRows);
-    const auto firstVisible = progression_.size() > chipCapacity
-        ? progression_.size() - chipCapacity : 0;
-    for (std::size_t index = firstVisible; index < progression_.size(); ++index)
+void ChordingAudioProcessorEditor::paintKeyboard(juce::Graphics& graphics) const
+{
+    const auto preview = previewedSuggestion();
+    const auto previewMask = preview >= 0
+        ? suggestions_[static_cast<std::size_t>(preview)].chord.pitchClassMask : std::uint16_t { 0 };
+    // Held notes light up even before they form a chord.
+    const auto held = activeNotes_ > 0;
+    const auto activeMask = held ? currentChord_.pitchClassMask : displayedChord_.pitchClassMask;
+
+    for (const auto black : { false, true })
     {
-        const auto name = chordName(progression_[index], settings_.preferFlats);
-        const auto visibleIndex = static_cast<int>(index - firstVisible);
-        const auto chipX = chipLeft + (visibleIndex % chipColumns) * (chipWidth + chipGap);
-        const auto chipY = chipTop + (visibleIndex / chipColumns) * 38;
-        auto chip = juce::Rectangle<int>(chipX, chipY, chipWidth, 30);
-        graphics.setColour(panelRaised);
-        graphics.fillRoundedRectangle(chip.toFloat(), 4.0f);
-        graphics.setColour(index + 1 == progression_.size() ? amber : textPrimary);
-        graphics.setFont(font(12.0f, juce::Font::bold));
-        graphics.drawFittedText(juce::String(index + 1) + "  " + name, chip.reduced(8, 2),
-                                juce::Justification::centred, 1);
+        for (int pitch = 0; pitch < 12; ++pitch)
+        {
+            if (isBlackKey(pitch) != black)
+                continue;
+            const auto key = keyBounds(keyboardArea_, pitch);
+            const auto active = (activeMask & (1u << pitch)) != 0;
+            const auto next = (previewMask & (1u << pitch)) != 0;
+            const auto base = black ? background : whiteKey;
+            const auto fill = active ? (held ? mint : base.interpolatedWith(mint, 0.4f)) : base;
+
+            if (black)
+            {
+                graphics.setColour(background);
+                graphics.fillRoundedRectangle(key.expanded(2.0f, 0.0f).withBottom(key.getBottom() + 2.0f), 5.0f);
+            }
+            graphics.setColour(fill);
+            graphics.fillRoundedRectangle(key, 4.0f);
+            if (black && ! active)
+            {
+                graphics.setColour(outline);
+                graphics.drawRoundedRectangle(key.reduced(0.5f), 4.0f, 1.0f);
+            }
+            if (next)
+            {
+                // A ringed dot stays visible on lit keys, so shared notes and new ones both show.
+                const auto dot = juce::Rectangle<float>(18.0f, 18.0f)
+                    .withCentre({ key.getCentreX(), key.getBottom() - 42.0f });
+                graphics.setColour(background);
+                graphics.fillEllipse(dot.expanded(2.5f));
+                graphics.setColour(recommend);
+                graphics.fillEllipse(dot);
+            }
+
+            graphics.setColour(active && held ? background : (active || next ? textPrimary : textMuted));
+            graphics.setFont(font(black ? 16.0f : 18.0f, active || next ? juce::Font::bold : juce::Font::plain));
+            graphics.drawText(juce::String(chording::ChordDetector::pitchClassName(pitch, settings_.preferFlats)),
+                              key.withTop(key.getBottom() - 30.0f), juce::Justification::centred, false);
+        }
     }
-    if (progression_.empty())
+}
+
+void ChordingAudioProcessorEditor::paintSuggestions(juce::Graphics& graphics) const
+{
+    auto heading = suggestionsArea_.withHeight(26);
+    graphics.setColour(textPrimary);
+    graphics.setFont(font(18.0f, juce::Font::bold));
+    graphics.drawText(utf8(u8"次の候補"), heading.removeFromLeft(84), juce::Justification::centredLeft);
+
+    if (! displayedChord_.isValid())
     {
         graphics.setColour(textMuted);
-        graphics.setFont(font(13.0f));
-        graphics.drawText("--", historyPanel.reduced(18).withTrimmedTop(34),
-                          juce::Justification::centredLeft);
+        graphics.setFont(font(17.0f));
+        graphics.drawText(utf8(u8"弾いたコードに合わせて並びます"), heading, juce::Justification::centredLeft);
+    }
+    else
+    {
+        paintRecommendationLegend(graphics, heading.removeFromRight(182));
+        graphics.setColour(textMuted);
+        graphics.setFont(font(17.0f));
+        graphics.drawText((settings_.automaticKey ? utf8(u8"推定キー ") : utf8(u8"固定キー "))
+                              + keyName(effectiveKey_, settings_.preferFlats),
+                          heading, juce::Justification::centredLeft);
     }
 
-    graphics.setColour(textPrimary);
-    graphics.setFont(font(14.0f, juce::Font::bold));
-    graphics.drawText(utf8(u8"次の候補"), suggestionsPanel.getX() + 18, suggestionsPanel.getY() + 13,
-                      100, 22, juce::Justification::centredLeft);
+    for (std::size_t index = 0; index < suggestions_.size(); ++index)
+        paintSuggestion(graphics, index);
+}
 
-    auto legend = juce::Rectangle<int>(suggestionsPanel.getX() + 110, suggestionsPanel.getY() + 13, 190, 22);
+void ChordingAudioProcessorEditor::paintRecommendationLegend(juce::Graphics& graphics,
+                                                             juce::Rectangle<int> legend) const
+{
     graphics.setColour(textMuted);
-    graphics.setFont(font(11.0f, juce::Font::bold));
-    graphics.drawText(utf8(u8"おすすめ度"), legend.removeFromLeft(64), juce::Justification::centredLeft);
-    legend.removeFromLeft(6);
+    graphics.setFont(font(16.0f));
+    graphics.drawText(utf8(u8"おすすめ度"), legend.removeFromLeft(72), juce::Justification::centredLeft);
     constexpr std::array legendLevels {
         chording::RecommendationLevel::high,
         chording::RecommendationLevel::medium,
@@ -435,94 +632,212 @@ void ChordingAudioProcessorEditor::paint(juce::Graphics& graphics)
     };
     for (const auto level : legendLevels)
     {
-        auto item = legend.removeFromLeft(40);
+        auto item = legend.removeFromLeft(36);
         const auto style = levelStyle(level);
         graphics.setColour(style.bar);
         graphics.fillRoundedRectangle(item.removeFromLeft(10).withSizeKeepingCentre(10, 10).toFloat(), 2.0f);
-        item.removeFromLeft(4);
-        graphics.setColour(style.name);
+        item.removeFromLeft(5);
+        graphics.setColour(textMuted);
         graphics.drawText(level == chording::RecommendationLevel::high ? utf8(u8"高")
                           : level == chording::RecommendationLevel::medium ? utf8(u8"中") : utf8(u8"低"),
                           item, juce::Justification::centredLeft);
     }
+}
 
-    graphics.setColour(settings_.automaticKey ? amber : mint);
-    graphics.setFont(font(11.0f, juce::Font::bold));
-    const auto keyPrefix = settings_.automaticKey ? utf8(u8"推定キー  ") : utf8(u8"固定キー  ");
-    graphics.drawText(keyPrefix + keyName(effectiveKey_, settings_.preferFlats),
-                      suggestionsPanel.getRight() - 190, suggestionsPanel.getY() + 13,
-                      172, 22, juce::Justification::centredRight);
+void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, const std::size_t index) const
+{
+    const auto& suggestion = suggestions_[index];
+    if (! suggestion.chord.isValid())
+        return;
 
-    const auto rowsTop = suggestionsPanel.getY() + 46;
-    const auto availableHeight = suggestionsPanel.getBottom() - rowsTop - 12;
-    const auto rowHeight = std::clamp(availableHeight / 6, 44, 96);
-    const auto suggestionFontSize = std::clamp(static_cast<float>(rowHeight) * 0.5f, 22.0f, 40.0f);
-    const auto nameWidth = std::max(150, static_cast<int>(suggestionFontSize * 5.2f));
-    for (std::size_t index = 0; index < suggestions_.size(); ++index)
+    const auto row = suggestionRows_[index];
+    // Before anything is played there is nothing to rank against, so no level is shown.
+    const auto style = levelStyle(displayedChord_.isValid() ? recommendationLevels_[index]
+                                                            : chording::RecommendationLevel::none);
+    const auto selected = suggestion.chord == selectedChord_;
+    const auto hovered = static_cast<int>(index) == hoveredSuggestion_;
+
+    graphics.setColour(hovered ? panelRaised : panel);
+    graphics.fillRoundedRectangle(row.toFloat(), 6.0f);
+    graphics.setColour(style.fill);
+    graphics.fillRoundedRectangle(row.toFloat(), 6.0f);
+    if (selected)
     {
-        auto row = juce::Rectangle<int>(suggestionsPanel.getX() + 12,
-                                        rowsTop + static_cast<int>(index) * rowHeight,
-                                        suggestionsPanel.getWidth() - 24, rowHeight - 4);
-        suggestionRows_[index] = row;
-        const auto selected = static_cast<int>(index) == selectedSuggestion_;
-        const auto style = levelStyle(recommendationLevels_[index]);
-        graphics.setColour(panelRaised);
-        graphics.fillRoundedRectangle(row.toFloat(), 4.0f);
-        graphics.setColour(selected ? mint.withAlpha(0.16f) : style.fill);
-        graphics.fillRoundedRectangle(row.toFloat(), 4.0f);
-        if (selected)
-        {
-            graphics.setColour(mint);
-            graphics.drawRoundedRectangle(row.toFloat().reduced(0.75f), 4.0f, 1.5f);
-        }
-        graphics.setColour(style.bar);
-        graphics.fillRoundedRectangle(row.withWidth(6).reduced(0, 6).translated(4, 0).toFloat(), 2.0f);
-
-        const auto suggestionName = chordName(suggestions_[index].chord, settings_.preferFlats);
-        graphics.setColour(selected ? mint : style.name);
-        graphics.setFont(fittedFont(suggestionName, suggestionFontSize, static_cast<float>(nameWidth),
-                                    juce::Font::bold));
-        graphics.drawText(suggestionName, row.getX() + 18, row.getY(), nameWidth, row.getHeight(),
-                          juce::Justification::centredLeft, false);
-
-        const auto roleX = row.getX() + 18 + nameWidth + 8;
-        graphics.setColour(suggestions_[index].role == chording::HarmonicRole::borrowed ? coral : amber);
-        graphics.setFont(font(13.0f, juce::Font::bold));
-        graphics.drawText(roleText(suggestions_[index].role), roleX, row.getY(),
-                          64, row.getHeight(), juce::Justification::centredLeft);
-        graphics.setColour(textMuted);
-        graphics.setFont(font(13.0f));
-        const auto detail = selected
-            ? utf8(u8"構成音  ") + pitchList(suggestions_[index].chord.pitchClassMask, settings_.preferFlats)
-            : (suggestions_[index].role == chording::HarmonicRole::dominant ? utf8(u8"解決へ向かう緊張感")
-               : suggestions_[index].role == chording::HarmonicRole::predominant ? utf8(u8"次の展開を準備")
-               : suggestions_[index].role == chording::HarmonicRole::borrowed ? utf8(u8"キー外の響きを加える")
-               : suggestions_[index].role == chording::HarmonicRole::relative ? utf8(u8"共通音の多い移動")
-               : utf8(u8"安定した着地点"));
-        graphics.drawFittedText(detail, roleX + 72, row.getY(), row.getRight() - 10 - (roleX + 72),
-                                row.getHeight(), juce::Justification::centredLeft, 1);
+        graphics.setColour(recommend);
+        graphics.drawRoundedRectangle(row.toFloat().reduced(1.0f), 5.0f, 2.0f);
     }
 
-    graphics.setColour(processor_.isCapturePaused() ? coral : mint);
-    graphics.fillEllipse(static_cast<float>(getWidth() - 126), static_cast<float>(getHeight() - 38), 7.0f, 7.0f);
+    auto content = row.reduced(8, 0);
+    graphics.setColour(style.bar);
+    graphics.fillRoundedRectangle(content.removeFromLeft(5).reduced(0, 9).toFloat(), 2.5f);
+    content.removeFromLeft(15);
+
+    const auto nameSize = std::clamp(static_cast<float>(row.getHeight()) * 0.55f, 26.0f, 58.0f);
+    const auto nameArea = content.removeFromLeft(std::max(160, content.getWidth() * 34 / 100));
+    const auto name = chordName(suggestion.chord, settings_.preferFlats);
+    graphics.setColour(style.name);
+    graphics.setFont(fittedFont(name, nameSize, static_cast<float>(nameArea.getWidth()), juce::Font::bold));
+    graphics.drawText(name, nameArea, juce::Justification::centredLeft, false);
+    content.removeFromLeft(12);
+
+    const auto textSize = std::clamp(static_cast<float>(row.getHeight()) * 0.24f, 17.0f, 24.0f);
+    auto lines = content.withSizeKeepingCentre(content.getWidth(), static_cast<int>(textSize * 2.7f));
+    auto roleLine = lines.removeFromTop(lines.getHeight() / 2);
+    const auto role = roleText(suggestion.role);
+    graphics.setColour(roleColour(suggestion.role));
+    graphics.setFont(font(textSize, juce::Font::bold));
+    graphics.drawText(role, roleLine.removeFromLeft(static_cast<int>(textSize * 3.4f)), juce::Justification::centredLeft);
     graphics.setColour(textMuted);
-    graphics.setFont(font(10.0f, juce::Font::bold));
-    graphics.drawText(processor_.isCapturePaused() ? "CAPTURE PAUSED" : "CAPTURE LIVE",
-                      getWidth() - 114, getHeight() - 44, 90, 20,
+    graphics.setFont(font(textSize));
+    graphics.drawFittedText(roleDescription(suggestion.role), roleLine, juce::Justification::centredLeft, 1);
+    graphics.setColour(textPrimary.withAlpha(0.78f));
+    graphics.setFont(font(textSize));
+    graphics.drawFittedText(pitchList(suggestion.chord, settings_.preferFlats), lines,
+                            juce::Justification::centredLeft, 1);
+}
+
+void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) const
+{
+    graphics.setColour(panel);
+    graphics.fillRect(progressionArea_);
+
+    auto heading = progressionHeading_;
+    graphics.setColour(textPrimary);
+    graphics.setFont(font(18.0f, juce::Font::bold));
+    graphics.drawText(utf8(u8"進行履歴"), heading.removeFromLeft(76), juce::Justification::centredLeft);
+    graphics.setColour(textMuted);
+    graphics.setFont(font(17.0f));
+    graphics.drawText(juce::String(progression_.size()) + utf8(u8"コード"), heading.removeFromLeft(80),
                       juce::Justification::centredLeft);
+
+    const auto paused = processor_.isCapturePaused();
+    auto status = heading.withRight(pauseButton_.getX() - 12).removeFromRight(120);
+    graphics.setColour(textMuted);
+    graphics.drawText(paused ? utf8(u8"記録停止中") : utf8(u8"記録中"), status, juce::Justification::centredRight);
+    const auto statusWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(
+        font(17.0f), paused ? utf8(u8"記録停止中") : utf8(u8"記録中")));
+    graphics.setColour(paused ? coral : mint);
+    graphics.fillEllipse(static_cast<float>(status.getRight() - statusWidth - 14),
+                         static_cast<float>(status.getCentreY()) - 4.0f, 8.0f, 8.0f);
+
+    if (progression_.empty())
+    {
+        graphics.setColour(textMuted);
+        graphics.setFont(font(18.0f));
+        graphics.drawText(paused ? utf8(u8"「再開」を押すと、弾いたコードをここに記録します")
+                                 : utf8(u8"弾いたコードがここに順番に並びます"),
+                          chipArea_.withHeight(chipHeight), juce::Justification::centredLeft);
+        return;
+    }
+
+    struct Chip
+    {
+        juce::String name;
+        int row;
+        int x;
+        int width;
+    };
+    const auto chipFont = font(21.0f, juce::Font::bold);
+    std::vector<int> widths;
+    std::vector<juce::String> names;
+    for (const auto& chord : progression_)
+    {
+        names.push_back(chordName(chord, settings_.preferFlats));
+        widths.push_back(std::max(56, juce::roundToInt(
+            juce::GlyphArrangement::getStringWidth(chipFont, names.back())) + 28));
+    }
+
+    // Lays the chips out in reading order from the given chord; empty when they do not all fit.
+    const auto rowCount = (chipArea_.getHeight() + chipGap) / (chipHeight + chipGap);
+    const auto layoutFrom = [&](const std::size_t first)
+    {
+        std::vector<Chip> chips;
+        const auto indent = first > 0 ? 24 : 0;
+        auto x = indent;
+        auto row = 0;
+        for (auto index = first; index < names.size(); ++index)
+        {
+            if (x > 0 && x + widths[index] > chipArea_.getWidth())
+            {
+                x = 0;
+                if (++row >= rowCount)
+                    return std::vector<Chip> {};
+            }
+            chips.push_back({ names[index], row, x, widths[index] });
+            x += widths[index] + chipGap;
+        }
+        return chips;
+    };
+    std::size_t first = 0;
+    auto chips = layoutFrom(first);
+    while (chips.empty() && first + 1 < names.size())
+        chips = layoutFrom(++first);
+
+    if (first > 0)
+    {
+        graphics.setColour(textMuted);
+        graphics.setFont(font(21.0f));
+        graphics.drawText(utf8(u8"…"), chipArea_.withSize(20, chipHeight), juce::Justification::centredLeft, false);
+    }
+    graphics.setFont(chipFont);
+    for (std::size_t index = 0; index < chips.size(); ++index)
+    {
+        const auto& chip = chips[index];
+        const auto area = juce::Rectangle<int>(chipArea_.getX() + chip.x,
+                                               chipArea_.getY() + chip.row * (chipHeight + chipGap),
+                                               chip.width, chipHeight);
+        const auto latest = index + 1 == chips.size();
+        graphics.setColour(latest ? mint.withAlpha(0.18f) : panelRaised);
+        graphics.fillRoundedRectangle(area.toFloat(), 5.0f);
+        graphics.setColour(latest ? mint : textPrimary);
+        graphics.drawText(chip.name, area, juce::Justification::centred, false);
+    }
+}
+
+int ChordingAudioProcessorEditor::suggestionAt(const juce::Point<int> position) const
+{
+    for (std::size_t index = 0; index < suggestionRows_.size(); ++index)
+        if (suggestions_[index].chord.isValid() && suggestionRows_[index].contains(position))
+            return static_cast<int>(index);
+    return -1;
+}
+
+int ChordingAudioProcessorEditor::previewedSuggestion() const
+{
+    if (hoveredSuggestion_ >= 0
+        && suggestions_[static_cast<std::size_t>(hoveredSuggestion_)].chord.isValid())
+        return hoveredSuggestion_;
+    for (std::size_t index = 0; index < suggestions_.size(); ++index)
+        if (selectedChord_.isValid() && suggestions_[index].chord == selectedChord_)
+            return static_cast<int>(index);
+    return -1;
 }
 
 void ChordingAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 {
-    for (std::size_t index = 0; index < suggestionRows_.size(); ++index)
-    {
-        if (! suggestionRows_[index].contains(event.getPosition()))
-            continue;
-        selectedSuggestion_ = selectedSuggestion_ == static_cast<int>(index)
-            ? -1 : static_cast<int>(index);
-        repaint();
+    const auto index = suggestionAt(event.getPosition());
+    if (index < 0)
         return;
-    }
+    const auto& chord = suggestions_[static_cast<std::size_t>(index)].chord;
+    selectedChord_ = chord == selectedChord_ ? chording::ChordResult {} : chord;
+    repaint();
+}
+
+void ChordingAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
+{
+    const auto index = suggestionAt(event.getPosition());
+    if (index == hoveredSuggestion_)
+        return;
+    hoveredSuggestion_ = index;
+    repaint();
+}
+
+void ChordingAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
+{
+    if (hoveredSuggestion_ < 0)
+        return;
+    hoveredSuggestion_ = -1;
+    repaint();
 }
 
 void ChordingAudioProcessorEditor::copyProgression() const
@@ -564,15 +879,31 @@ juce::String ChordingAudioProcessorEditor::roleText(const chording::HarmonicRole
     return {};
 }
 
-juce::String ChordingAudioProcessorEditor::pitchList(const std::uint16_t mask,
+juce::String ChordingAudioProcessorEditor::roleDescription(const chording::HarmonicRole role)
+{
+    switch (role)
+    {
+        case chording::HarmonicRole::dominant: return utf8(u8"解決へ向かう緊張感");
+        case chording::HarmonicRole::predominant: return utf8(u8"次の展開を準備");
+        case chording::HarmonicRole::borrowed: return utf8(u8"キー外の響きを加える");
+        case chording::HarmonicRole::relative: return utf8(u8"共通音の多い移動");
+        case chording::HarmonicRole::tonic:
+        case chording::HarmonicRole::colour: return utf8(u8"安定した着地点");
+    }
+    return {};
+}
+
+// Notes in ascending order from the root, the way a chord is usually spelled.
+juce::String ChordingAudioProcessorEditor::pitchList(const chording::ChordResult& chord,
                                                       const bool flats)
 {
     juce::String result;
-    for (int pitch = 0; pitch < 12; ++pitch)
+    for (int interval = 0; interval < 12; ++interval)
     {
-        if ((mask & (1u << pitch)) == 0)
+        const auto pitch = (std::max(0, chord.root) + interval) % 12;
+        if ((chord.pitchClassMask & (1u << pitch)) == 0)
             continue;
-        if (result.isNotEmpty()) result += " ";
+        if (result.isNotEmpty()) result += "  ";
         result += juce::String(chording::ChordDetector::pitchClassName(pitch, flats));
     }
     return result;
