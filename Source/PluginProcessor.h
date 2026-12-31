@@ -5,10 +5,13 @@
 #include "ChordInputState.h"
 #include "ChordDetector.h"
 #include "HarmonyAdvisor.h"
+#include "MelodyPhrase.h"
 #include "NoteSpelling.h"
 
+#include <array>
 #include <atomic>
 #include <mutex>
+#include <span>
 #include <vector>
 
 class ChordingAudioProcessor final : public juce::AudioProcessor,
@@ -60,6 +63,15 @@ public:
     [[nodiscard]] std::uint64_t getHistoryVersion() const noexcept;
     void clearProgression();
     void undoProgression();
+    void appendProgression(std::span<const chording::ChordResult> chords);
+
+    // While on, notes are collected as a melody: they form no chords and leave the history alone.
+    // These belong to the message thread.
+    void setMelodyMode(bool enabled) noexcept;
+    [[nodiscard]] bool isMelodyMode() const noexcept;
+    [[nodiscard]] const std::vector<chording::MelodyNote>& getMelody() const noexcept { return melody_.notes(); }
+    [[nodiscard]] std::uint64_t getMelodyVersion() const noexcept { return melodyVersion_; }
+    void clearMelody() noexcept;
 
     [[nodiscard]] Settings getSettings() const noexcept;
     void setSettings(const Settings& settings) noexcept;
@@ -73,11 +85,14 @@ private:
     void applyMidiMessage(const juce::MidiMessage& message) noexcept;
     void publishDetection() noexcept;
     void clearChannel(int zeroBasedChannel) noexcept;
+    void queueMelody(int note) noexcept;
+    void collectMelody();
 
     static std::uint64_t encodeChord(const chording::ChordResult&) noexcept;
     static chording::ChordResult decodeChord(std::uint64_t) noexcept;
 
     chording::ChordInputState inputState_;
+    std::uint64_t pendingNoteOns_ = 0;
 
     std::atomic<std::uint64_t> publishedChord_ { 0 };
     std::atomic<std::uint64_t> noteOnRevision_ { 0 };
@@ -86,6 +101,18 @@ private:
     mutable std::mutex historyMutex_;
     std::vector<chording::ChordResult> progression_;
     std::atomic<std::uint64_t> historyVersion_ { 0 };
+
+    // Melody notes on their way from the MIDI thread to the message thread.
+    struct MelodyEvent
+    {
+        int note = -1; // -1 when all keys are up.
+        double timeMs = 0.0;
+    };
+    juce::AbstractFifo melodyFifo_ { 256 };
+    std::array<MelodyEvent, 256> melodyEvents_ {};
+    std::atomic<bool> melodyMode_ { false };
+    chording::MelodyPhrase melody_;
+    std::uint64_t melodyVersion_ = 0;
 
     chording::ChordResult candidate_;
     double candidateStartedMs_ = 0.0;

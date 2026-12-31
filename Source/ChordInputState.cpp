@@ -60,6 +60,7 @@ ChordInputSnapshot ChordInputState::snapshot() const noexcept
             result.bass = note % 12;
         result.pitchClassMask |= static_cast<std::uint16_t>(1u << (note % 12));
         ++result.noteCount;
+        result.top = note;
     }
     return result;
 }
