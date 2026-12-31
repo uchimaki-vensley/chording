@@ -3,6 +3,8 @@
 #include "ProgressionMidi.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string_view>
 
 namespace
 {
@@ -30,6 +32,12 @@ juce::String utf8(const char8_t (&text)[size])
 constexpr int margin = 24;
 constexpr int chipHeight = 50;
 constexpr int chipGap = 8;
+constexpr int patternHeight = 50;
+
+juce::String utf8(const std::u8string_view text)
+{
+    return juce::String::fromUTF8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+}
 
 juce::Font font(const float size, const int style = juce::Font::plain)
 {
@@ -100,6 +108,7 @@ ChordingAudioProcessorEditor::ChordingLookAndFeel::ChordingLookAndFeel()
 {
     setDefaultSansSerifTypefaceName("Yu Gothic UI");
     setColour(juce::ComboBox::textColourId, textPrimary);
+    setColour(juce::TextButton::buttonOnColourId, textPrimary);
     setColour(juce::PopupMenu::backgroundColourId, panelRaised);
     setColour(juce::PopupMenu::textColourId, textPrimary);
     setColour(juce::PopupMenu::highlightedBackgroundColourId, mint.withAlpha(0.22f));
@@ -112,14 +121,15 @@ void ChordingAudioProcessorEditor::ChordingLookAndFeel::drawButtonBackground(
 {
     const auto bounds = button.getLocalBounds().toFloat();
     const auto enabled = button.isEnabled();
-    auto colour = button.getToggleState() ? coral.withAlpha(0.2f) : panelRaised;
+    const auto on = button.findColour(juce::TextButton::buttonOnColourId);
+    auto colour = button.getToggleState() ? on.withAlpha(0.2f) : panelRaised;
     if (highlighted && enabled) colour = colour.brighter(0.12f);
     if (down) colour = colour.darker(0.15f);
     graphics.setColour(colour.withMultipliedAlpha(enabled ? 1.0f : 0.45f));
     graphics.fillRoundedRectangle(bounds, 5.0f);
     if (button.getToggleState() || button.hasKeyboardFocus(false))
     {
-        graphics.setColour(button.getToggleState() ? coral : textMuted);
+        graphics.setColour(button.getToggleState() ? on : textMuted);
         graphics.drawRoundedRectangle(bounds.reduced(0.5f), 5.0f, 1.0f);
     }
 }
@@ -276,7 +286,7 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     setOpaque(true);
     setResizable(true, true);
     setResizeLimits(minimumWidth, minimumHeight, maximumWidth, maximumHeight);
-    for (auto* combo : { &keyBox_, &styleBox_, &moodBox_ })
+    for (auto* combo : { &keyBox_, &styleBox_ })
     {
         combo->setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(*combo);
@@ -286,11 +296,6 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     styleBox_.addItem(utf8(u8"ポップス"), 2);
     styleBox_.addItem(utf8(u8"ロック"), 3);
     styleBox_.addItem(utf8(u8"ジャズ"), 4);
-    moodBox_.addItem(utf8(u8"指定なし"), 1);
-    moodBox_.addItem(utf8(u8"明るい"), 2);
-    moodBox_.addItem(utf8(u8"切ない"), 3);
-    moodBox_.addItem(utf8(u8"緊張"), 4);
-    moodBox_.addItem(utf8(u8"意外性"), 5);
 
     borrowedToggle_.setButtonText(utf8(u8"借用和音"));
     pauseButton_.setButtonText(utf8(u8"一時停止"));
@@ -300,20 +305,71 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     midiButton_.setButtonText(utf8(u8"MIDIをドラッグ"));
     midiButton_.setTooltip(utf8(u8"トラックへドラッグすると進行をMIDIで配置します。クリックするとファイルに保存します"));
 
-    const std::array<juce::Component*, 7> controls {
+    melodyButton_.setButtonText(utf8(u8"メロディから作る"));
+    melodyButton_.setTooltip(utf8(u8"弾いたメロディに合うコード進行を出します。その間の音は進行履歴に入りません"));
+    melodyButton_.setColour(juce::TextButton::buttonOnColourId, mint);
+    clearMelodyButton_.setButtonText(utf8(u8"メロディを消す"));
+    useMelodyButton_.setButtonText(utf8(u8"進行履歴に追加"));
+    useMelodyButton_.setTooltip(utf8(u8"選んでいる進行を履歴の最後に加えます。履歴からMIDIに書き出せます"));
+
+    const std::array<juce::Component*, 10> controls {
+        &melodyButton_, &clearMelodyButton_, &useMelodyButton_,
         &borrowedToggle_, &notationButton_, &pauseButton_,
         &undoButton_, &clearButton_, &copyButton_, &midiButton_
     };
     for (auto* component : controls)
         addAndMakeVisible(*component);
 
+    for (std::size_t index = 0; index < directionButtons_.size(); ++index)
+    {
+        auto& button = directionButtons_[index];
+        const auto mood = directionMoods[index];
+        button.setButtonText(moodText(mood));
+        button.setTooltip(utf8(u8"次にどうしたいかで候補を並べ替えます。もう一度押すと元の順に戻ります"));
+        button.onClick = [this, mood]
+        {
+            settings_.mood = settings_.mood == mood ? chording::Mood::neutral : mood;
+            applyControls();
+        };
+        addChildComponent(button);
+    }
+    for (std::size_t index = 0; index < countButtons_.size(); ++index)
+    {
+        auto& button = countButtons_[index];
+        const auto count = chordCounts[index];
+        button.setButtonText(count == 0 ? utf8(u8"自動") : juce::String(count));
+        button.setTooltip(utf8(u8"メロディをいくつのコードに分けるかを選びます"));
+        button.onClick = [this, count]
+        {
+            chordCount_ = count;
+            refreshModel();
+        };
+        addChildComponent(button);
+    }
+
     pauseButton_.setClickingTogglesState(true);
+    pauseButton_.setColour(juce::TextButton::buttonOnColourId, coral);
     notationButton_.setTitle(utf8(u8"シャープ／フラット表記"));
     notationButton_.setTooltip(utf8(u8"「自動」はキーに合わせてシャープとフラットを選びます"));
 
     keyBox_.onChange = [this] { applyControls(); };
     styleBox_.onChange = [this] { applyControls(); };
-    moodBox_.onChange = [this] { applyControls(); };
+    melodyButton_.onClick = [this]
+    {
+        processor_.setMelodyMode(! processor_.isMelodyMode());
+        refreshModel();
+    };
+    clearMelodyButton_.onClick = [this]
+    {
+        processor_.clearMelody();
+        refreshModel();
+    };
+    useMelodyButton_.onClick = [this]
+    {
+        if (const auto* shown = shownHarmonisation())
+            processor_.appendProgression(shown->chords);
+        refreshModel();
+    };
     borrowedToggle_.onClick = [this] { applyControls(); };
     notationButton_.onNotationChange = [this]
     {
@@ -349,7 +405,6 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     notationButton_.setNotation(settings_.notation);
     borrowedToggle_.setToggleState(settings_.includeBorrowed, juce::dontSendNotification);
     styleBox_.setSelectedId(static_cast<int>(settings_.style) + 1, juce::dontSendNotification);
-    moodBox_.setSelectedId(static_cast<int>(settings_.mood) + 1, juce::dontSendNotification);
     populateKeyMenu();
     setSize(defaultWidth, defaultHeight);
     refreshModel();
@@ -393,7 +448,6 @@ void ChordingAudioProcessorEditor::applyControls()
         settings_.keyMode = chording::ScaleMode::minor;
     }
     settings_.style = static_cast<chording::SuggestionStyle>(std::max(0, styleBox_.getSelectedId() - 1));
-    settings_.mood = static_cast<chording::Mood>(std::max(0, moodBox_.getSelectedId() - 1));
     settings_.includeBorrowed = borrowedToggle_.getToggleState();
     settings_.notation = notationButton_.getNotation();
     processor_.setSettings(settings_);
@@ -412,6 +466,8 @@ void ChordingAudioProcessorEditor::refreshIfChanged()
     if (processor_.getCurrentChord() != currentChord_
         || processor_.getActiveNoteCount() != activeNotes_
         || processor_.getHistoryVersion() != historyVersion_
+        || processor_.isMelodyMode() != melodyMode_
+        || processor_.getMelodyVersion() != melodyVersion_
         || processor_.getSettingsVersion() != settingsVersion_)
         refreshModel();
 }
@@ -420,6 +476,8 @@ void ChordingAudioProcessorEditor::refreshModel()
 {
     // Versions are read before the data, so a change in between only causes one extra refresh.
     historyVersion_ = processor_.getHistoryVersion();
+    melodyVersion_ = processor_.getMelodyVersion();
+    melodyMode_ = processor_.isMelodyMode();
     settingsVersion_ = processor_.getSettingsVersion();
     activeNotes_ = processor_.getActiveNoteCount();
     currentChord_ = processor_.getCurrentChord();
@@ -445,14 +503,52 @@ void ChordingAudioProcessorEditor::refreshModel()
                                                       settings_.mood, settings_.includeBorrowed,
                                                       progression_);
     recommendationLevels_ = chording::HarmonyAdvisor::recommendationLevels(suggestions_);
+    pattern_ = chording::ProgressionCatalog::find(progression_, effectiveKey_, pattern_.name);
+    if (melodyMode_)
+        refreshMelody();
 
     // The selection follows its chord, not its row, and ends when the chord leaves the list.
     if (std::none_of(suggestions_.begin(), suggestions_.end(),
                      [this](const auto& item) { return item.chord == selectedChord_; }))
         selectedChord_ = {};
 
+    showMode();
     updateHistoryButtons();
     repaint();
+}
+
+void ChordingAudioProcessorEditor::refreshMelody()
+{
+    melody_ = processor_.getMelody();
+    melodyKey_ = settings_.automaticKey
+        ? chording::MelodyPhrase::estimateKey(melody_, progression_.empty() ? nullptr : &effectiveKey_)
+        : effectiveKey_;
+    melodySpelling_ = { settings_.notation, melodyKey_ };
+    segments_ = chording::MelodyPhrase::split(melody_, chordCount_);
+    harmonisations_ = chording::HarmonyAdvisor::harmonise(segments_, melodyKey_, settings_.style,
+                                                          settings_.includeBorrowed);
+    if (hoveredSegment_ >= static_cast<int>(segments_.size()))
+        hoveredSegment_ = -1;
+}
+
+// The melody view takes over the areas of the current chord and the suggestions.
+void ChordingAudioProcessorEditor::showMode()
+{
+    melodyButton_.setToggleState(melodyMode_, juce::dontSendNotification);
+    for (std::size_t index = 0; index < directionButtons_.size(); ++index)
+    {
+        directionButtons_[index].setVisible(! melodyMode_);
+        directionButtons_[index].setToggleState(directionMoods[index] == settings_.mood, juce::dontSendNotification);
+    }
+    for (std::size_t index = 0; index < countButtons_.size(); ++index)
+    {
+        countButtons_[index].setVisible(melodyMode_);
+        countButtons_[index].setToggleState(chordCounts[index] == chordCount_, juce::dontSendNotification);
+    }
+    clearMelodyButton_.setVisible(melodyMode_);
+    useMelodyButton_.setVisible(melodyMode_);
+    clearMelodyButton_.setEnabled(! melody_.empty());
+    useMelodyButton_.setEnabled(! harmonisations_.empty());
 }
 
 void ChordingAudioProcessorEditor::updateHistoryButtons()
@@ -477,15 +573,18 @@ void ChordingAudioProcessorEditor::resized()
     };
     placeCombo(keyLabelArea_, keyBox_, 34, 122);
     placeCombo(styleLabelArea_, styleBox_, 62, 122);
-    placeCombo(moodLabelArea_, moodBox_, 38, 110);
+    melodyButton_.setBounds(header.removeFromLeft(148));
+    header.removeFromLeft(20);
     borrowedToggle_.setBounds(header.removeFromLeft(110));
     notationButton_.setBounds(header.removeFromRight(138));
 
     // Taller windows show a second row of history before the rest grows.
-    const auto chipRows = getHeight() >= 820 ? 2 : 1;
-    progressionArea_ = bounds.removeFromBottom(60 + chipRows * chipHeight + (chipRows - 1) * chipGap + 18);
+    const auto chipRows = getHeight() >= 870 ? 2 : 1;
+    progressionArea_ = bounds.removeFromBottom(60 + chipRows * chipHeight + (chipRows - 1) * chipGap
+                                              + patternHeight + 18);
     auto progression = progressionArea_.reduced(margin, 0).withTrimmedBottom(18);
     progressionHeading_ = progression.removeFromTop(60).reduced(0, 14);
+    patternArea_ = progression.removeFromBottom(patternHeight).withTrimmedTop(8);
     chipArea_ = progression;
     auto actions = progressionHeading_;
     midiButton_.setBounds(actions.removeFromRight(136));
@@ -506,7 +605,29 @@ void ChordingAudioProcessorEditor::resized()
     keyboardArea_ = currentArea_;
     keyboardArea_ = keyboardArea_.removeFromBottom(std::clamp(currentArea_.getHeight() * 36 / 100, 140, 240));
 
-    auto rows = suggestionsArea_.withTrimmedTop(38);
+    melodyArea_ = currentArea_.withBottom(keyboardArea_.getY() - 16).withTrimmedTop(36);
+    auto melodyActions = melodyArea_.removeFromBottom(34);
+    melodyArea_.removeFromBottom(12);
+    useMelodyButton_.setBounds(melodyActions.removeFromLeft(148));
+    melodyActions.removeFromLeft(8);
+    clearMelodyButton_.setBounds(melodyActions.removeFromLeft(136));
+
+    auto rows = suggestionsArea_.withTrimmedTop(34);
+    choiceArea_ = rows.removeFromTop(32);
+    rows.removeFromTop(10);
+    const auto placeChoices = [](juce::Rectangle<int> area, auto& buttons)
+    {
+        constexpr auto gap = 6;
+        const auto number = static_cast<int>(buttons.size());
+        const auto width = (area.getWidth() - gap * (number - 1)) / number;
+        for (auto& button : buttons)
+        {
+            button.setBounds(area.removeFromLeft(width));
+            area.removeFromLeft(gap);
+        }
+    };
+    placeChoices(choiceArea_, directionButtons_);
+    placeChoices(choiceArea_.withTrimmedLeft(76), countButtons_);
     constexpr auto rowGap = 5;
     constexpr auto count = static_cast<int>(suggestionCount);
     const auto rowHeight = (rows.getHeight() - rowGap * (count - 1)) / count;
@@ -521,10 +642,17 @@ void ChordingAudioProcessorEditor::paint(juce::Graphics& graphics)
 {
     graphics.fillAll(background);
     paintHeader(graphics);
-    paintCurrentChord(graphics);
+    if (melodyMode_)
+        paintMelody(graphics);
+    else
+        paintCurrentChord(graphics);
     paintKeyboard(graphics);
-    paintSuggestions(graphics);
+    if (melodyMode_)
+        paintHarmonisations(graphics);
+    else
+        paintSuggestions(graphics);
     paintProgression(graphics);
+    paintPattern(graphics);
 }
 
 void ChordingAudioProcessorEditor::paintHeader(juce::Graphics& graphics) const
@@ -537,7 +665,6 @@ void ChordingAudioProcessorEditor::paintHeader(juce::Graphics& graphics) const
     graphics.setFont(font(17.0f));
     graphics.drawText(utf8(u8"キー"), keyLabelArea_, juce::Justification::centredLeft);
     graphics.drawText(utf8(u8"スタイル"), styleLabelArea_, juce::Justification::centredLeft);
-    graphics.drawText(utf8(u8"印象"), moodLabelArea_, juce::Justification::centredLeft);
 }
 
 void ChordingAudioProcessorEditor::paintCurrentChord(juce::Graphics& graphics) const
@@ -605,13 +732,18 @@ void ChordingAudioProcessorEditor::paintCurrentChord(juce::Graphics& graphics) c
 
 void ChordingAudioProcessorEditor::paintKeyboard(juce::Graphics& graphics) const
 {
-    const auto preview = previewedSuggestion();
-    const auto previewMask = preview >= 0
-        ? suggestions_[static_cast<std::size_t>(preview)].chord.pitchClassMask : std::uint16_t { 0 };
     const chording::ChordResult noChord;
+    auto previewChord = noChord;
+    if (const auto* shown = shownHarmonisation(); melodyMode_ && shown != nullptr && hoveredSegment_ >= 0)
+        previewChord = shown->chords[static_cast<std::size_t>(hoveredSegment_)];
+    else if (const auto preview = previewedSuggestion(); ! melodyMode_ && preview >= 0)
+        previewChord = suggestions_[static_cast<std::size_t>(preview)].chord;
+    const auto previewMask = previewChord.pitchClassMask;
+    const auto& spelling = melodyMode_ ? melodySpelling_ : spelling_;
     // Held notes light up even before they form a chord.
     const auto held = activeNotes_ > 0;
-    const auto activeMask = held ? currentChord_.pitchClassMask : displayedChord_.pitchClassMask;
+    const auto activeMask = held ? currentChord_.pitchClassMask
+        : melodyMode_ ? std::uint16_t { 0 } : displayedChord_.pitchClassMask;
 
     for (const auto black : { false, true })
     {
@@ -650,9 +782,8 @@ void ChordingAudioProcessorEditor::paintKeyboard(juce::Graphics& graphics) const
 
             graphics.setColour(active && held ? background : (active || next ? textPrimary : textMuted));
             graphics.setFont(font(black ? 16.0f : 18.0f, active || next ? juce::Font::bold : juce::Font::plain));
-            const auto& owner = active ? displayedChord_
-                : next ? suggestions_[static_cast<std::size_t>(preview)].chord : noChord;
-            graphics.drawText(juce::String(spelling_.note(pitch, owner)),
+            const auto& owner = active && ! melodyMode_ ? displayedChord_ : next ? previewChord : noChord;
+            graphics.drawText(juce::String(spelling.note(pitch, owner)),
                               key.withTop(key.getBottom() - 30.0f), juce::Justification::centred, false);
         }
     }
@@ -793,10 +924,12 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
     const auto paused = processor_.isCapturePaused();
     auto status = heading.withRight(pauseButton_.getX() - 12).removeFromRight(120);
     graphics.setColour(textMuted);
-    graphics.drawText(paused ? utf8(u8"記録停止中") : utf8(u8"記録中"), status, juce::Justification::centredRight);
+    const auto statusText = melodyMode_ ? utf8(u8"メロディ入力中")
+        : paused ? utf8(u8"記録停止中") : utf8(u8"記録中");
+    graphics.drawText(statusText, status, juce::Justification::centredRight);
     const auto statusWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(
-        font(17.0f), paused ? utf8(u8"記録停止中") : utf8(u8"記録中")));
-    graphics.setColour(paused ? coral : mint);
+        font(17.0f), statusText));
+    graphics.setColour(melodyMode_ ? textMuted : paused ? coral : mint);
     graphics.fillEllipse(static_cast<float>(status.getRight() - statusWidth - 14),
                          static_cast<float>(status.getCentreY()) - 4.0f, 8.0f, 8.0f);
 
@@ -804,7 +937,8 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
     {
         graphics.setColour(textMuted);
         graphics.setFont(font(18.0f));
-        graphics.drawText(paused ? utf8(u8"「再開」を押すと、弾いたコードをここに記録します")
+        graphics.drawText(melodyMode_ ? utf8(u8"メロディから作った進行を、ここに追加できます")
+                          : paused ? utf8(u8"「再開」を押すと、弾いたコードをここに記録します")
                                  : utf8(u8"弾いたコードがここに順番に並びます"),
                           chipArea_.withHeight(chipHeight), juce::Justification::centredLeft);
         return;
@@ -883,8 +1017,191 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
     }
 }
 
+void ChordingAudioProcessorEditor::paintPattern(juce::Graphics& graphics) const
+{
+    if (progression_.empty())
+        return;
+    auto line = patternArea_.withHeight(patternArea_.getHeight() / 2);
+    const auto secondLine = line.translated(0, line.getHeight());
+    if (! pattern_.isValid())
+    {
+        graphics.setColour(textMuted);
+        graphics.setFont(font(17.0f));
+        graphics.drawText(utf8(u8"定番の進行に当てはまると、ここに名前と続きが出ます"), line,
+                          juce::Justification::centredLeft);
+        return;
+    }
+
+    const auto draw = [&graphics](juce::Rectangle<int>& area, const juce::String& text,
+                                  const juce::Font& textFont, const juce::Colour colour, const int gap)
+    {
+        const auto width = juce::roundToInt(std::ceil(juce::GlyphArrangement::getStringWidth(textFont, text))) + 1;
+        graphics.setColour(colour);
+        graphics.setFont(textFont);
+        graphics.drawText(text, area.removeFromLeft(std::min(width, area.getWidth())),
+                          juce::Justification::centredLeft, false);
+        area.removeFromLeft(gap);
+    };
+
+    const auto passed = pattern_.chordsSince > 0;
+    const auto plain = font(17.0f);
+    draw(line, utf8(passed ? std::u8string_view { u8"直前の型" } : std::u8string_view { u8"進行の型" }), plain, textMuted, 12);
+    draw(line, utf8(pattern_.name), font(20.0f, juce::Font::bold), textPrimary.withAlpha(passed ? 0.6f : 1.0f), 10);
+    if (! pattern_.complete || pattern_.altered)
+        draw(line, pattern_.complete ? utf8(u8"を崩した形") : utf8(u8"の途中"), plain, textMuted, 10);
+    line.removeFromLeft(10);
+    for (std::size_t index = 0; index < pattern_.chords.size(); ++index)
+    {
+        if (index == pattern_.repeatLength)
+            draw(line, utf8(u8"→"), plain, textMuted, 10);
+        const auto next = static_cast<int>(index) == pattern_.next;
+        const auto current = ! passed && index == pattern_.position;
+        // The same colours as everywhere: mint is where you are, blue is what could come next.
+        draw(line, chordName(pattern_.chords[index]), font(20.0f, next || current ? juce::Font::bold : juce::Font::plain),
+             next ? recommend : current ? mint : textPrimary.withAlpha(0.75f), 14);
+    }
+
+    auto variations = secondLine;
+    draw(variations, utf8(u8"崩し方"), plain, textMuted, 12);
+    for (const auto& variation : pattern_.variations)
+    {
+        draw(variations, chordName(variation.original) + utf8(u8" を "), plain, textPrimary.withAlpha(0.75f), 0);
+        draw(variations, chordName(variation.replacement), font(18.0f, juce::Font::bold), textPrimary, 0);
+        draw(variations, utf8(u8" に"), plain, textPrimary.withAlpha(0.75f), 8);
+        draw(variations, utf8(variation.effect), plain, textMuted, 28);
+    }
+}
+
+void ChordingAudioProcessorEditor::paintMelody(juce::Graphics& graphics) const
+{
+    graphics.setColour(textPrimary);
+    graphics.setFont(font(18.0f, juce::Font::bold));
+    graphics.drawText(utf8(u8"メロディとコード"), currentArea_.withHeight(26), juce::Justification::centredLeft);
+
+    const auto* shown = shownHarmonisation();
+    if (shown == nullptr)
+    {
+        auto area = melodyArea_.withSizeKeepingCentre(melodyArea_.getWidth(), 76);
+        graphics.setColour(textMuted);
+        graphics.setFont(font(24.0f));
+        graphics.drawText(utf8(u8"メロディを1音ずつ弾いてください"), area.removeFromTop(40), juce::Justification::centredLeft);
+        graphics.setFont(font(17.0f));
+        graphics.drawText(utf8(u8"2秒以上あけて弾くと、新しいメロディになります"), area, juce::Justification::centredLeft);
+        return;
+    }
+
+    for (std::size_t index = 0; index < segments_.size(); ++index)
+    {
+        const auto cell = segmentCell(index);
+        const auto hovered = static_cast<int>(index) == hoveredSegment_;
+        graphics.setColour(hovered ? panelRaised : panel);
+        graphics.fillRoundedRectangle(cell.toFloat(), 6.0f);
+        auto text = cell.reduced(10, 6);
+        const auto name = juce::String(melodySpelling_.chord(shown->chords[index]));
+        const auto chordArea = text.removeFromTop(text.getHeight() * 55 / 100);
+        graphics.setColour(recommend);
+        graphics.setFont(fittedFont(name, std::clamp(static_cast<float>(chordArea.getHeight()) * 0.9f, 24.0f, 44.0f),
+                                    static_cast<float>(chordArea.getWidth()), juce::Font::bold));
+        graphics.drawText(name, chordArea, juce::Justification::centredLeft, false);
+
+        juce::String notes;
+        for (std::size_t note = 0; note < segments_[index].noteCount; ++note)
+            notes += (note == 0 ? "" : " ")
+                + juce::String(melodySpelling_.note(melody_[segments_[index].firstNote + note].note % 12,
+                                                    shown->chords[index]));
+        graphics.setColour(textPrimary.withAlpha(0.78f));
+        graphics.setFont(font(18.0f));
+        graphics.drawText(notes, text, juce::Justification::centredLeft, true);
+    }
+}
+
+void ChordingAudioProcessorEditor::paintHarmonisations(juce::Graphics& graphics) const
+{
+    auto heading = suggestionsArea_.withHeight(26);
+    graphics.setColour(textPrimary);
+    graphics.setFont(font(18.0f, juce::Font::bold));
+    graphics.drawText(utf8(u8"合うコード進行"), heading.removeFromLeft(130), juce::Justification::centredLeft);
+    graphics.setColour(textMuted);
+    graphics.setFont(font(17.0f));
+    graphics.drawText(harmonisations_.empty() ? utf8(u8"弾くとここに並びます")
+                          : (settings_.automaticKey ? utf8(u8"推定キー ") : utf8(u8"固定キー "))
+                              + keyName(melodyKey_, settings_.notation),
+                      heading, juce::Justification::centredLeft);
+    graphics.drawText(utf8(u8"コード数"), choiceArea_.withWidth(76), juce::Justification::centredLeft);
+
+    const auto* shown = shownHarmonisation();
+    for (std::size_t index = 0; index < std::min(harmonisations_.size(), suggestionRows_.size()); ++index)
+    {
+        const auto& item = harmonisations_[index];
+        const auto row = suggestionRows_[index];
+        const auto selected = &item == shown;
+        graphics.setColour(static_cast<int>(index) == hoveredSuggestion_ ? panelRaised : panel);
+        graphics.fillRoundedRectangle(row.toFloat(), 6.0f);
+        if (selected)
+        {
+            graphics.setColour(recommend.withAlpha(0.2f));
+            graphics.fillRoundedRectangle(row.toFloat(), 6.0f);
+            graphics.setColour(recommend);
+            graphics.drawRoundedRectangle(row.toFloat().reduced(1.0f), 5.0f, 2.0f);
+        }
+        auto content = row.reduced(16, 0);
+        graphics.setColour(selected ? textPrimary : textMuted);
+        graphics.setFont(font(17.0f));
+        graphics.drawText(moodText(item.mood), content.removeFromLeft(78), juce::Justification::centredLeft);
+
+        // Columns line up between rows, so the differences stand out.
+        const auto count = static_cast<int>(item.chords.size());
+        const auto width = std::min(content.getWidth() / count, 130);
+        graphics.setColour(textPrimary);
+        for (const auto& chord : item.chords)
+        {
+            const auto cell = content.removeFromLeft(width).withTrimmedRight(6);
+            const auto name = juce::String(melodySpelling_.chord(chord));
+            graphics.setFont(fittedFont(name, 28.0f, static_cast<float>(cell.getWidth()), juce::Font::bold));
+            graphics.drawText(name, cell, juce::Justification::centredLeft, false);
+        }
+    }
+}
+
+const chording::Harmonisation* ChordingAudioProcessorEditor::shownHarmonisation() const
+{
+    if (harmonisations_.empty())
+        return nullptr;
+    const auto found = std::ranges::find(harmonisations_, shownMood_, &chording::Harmonisation::mood);
+    return found == harmonisations_.end() ? &harmonisations_.front() : &*found;
+}
+
+juce::Rectangle<int> ChordingAudioProcessorEditor::segmentCell(const std::size_t index) const
+{
+    constexpr auto gap = 6;
+    const auto count = static_cast<int>(segments_.size());
+    const auto rows = count > 4 ? 2 : 1;
+    const auto columns = std::max(1, (count + rows - 1) / rows);
+    const auto width = (melodyArea_.getWidth() - gap * (columns - 1)) / columns;
+    const auto height = std::min((melodyArea_.getHeight() - gap * (rows - 1)) / rows, 104);
+    const auto position = static_cast<int>(index);
+    return { melodyArea_.getX() + position % columns * (width + gap),
+             melodyArea_.getY() + position / columns * (height + gap), width, height };
+}
+
+int ChordingAudioProcessorEditor::segmentAt(const juce::Point<int> position) const
+{
+    if (melodyMode_)
+        for (std::size_t index = 0; index < segments_.size(); ++index)
+            if (segmentCell(index).contains(position))
+                return static_cast<int>(index);
+    return -1;
+}
+
 int ChordingAudioProcessorEditor::suggestionAt(const juce::Point<int> position) const
 {
+    if (melodyMode_)
+    {
+        for (std::size_t index = 0; index < std::min(harmonisations_.size(), suggestionRows_.size()); ++index)
+            if (suggestionRows_[index].contains(position))
+                return static_cast<int>(index);
+        return -1;
+    }
     for (std::size_t index = 0; index < suggestionRows_.size(); ++index)
         if (suggestions_[index].chord.isValid() && suggestionRows_[index].contains(position))
             return static_cast<int>(index);
@@ -907,6 +1224,12 @@ void ChordingAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
     const auto index = suggestionAt(event.getPosition());
     if (index < 0)
         return;
+    if (melodyMode_)
+    {
+        shownMood_ = harmonisations_[static_cast<std::size_t>(index)].mood;
+        repaint();
+        return;
+    }
     const auto& chord = suggestions_[static_cast<std::size_t>(index)].chord;
     selectedChord_ = chord == selectedChord_ ? chording::ChordResult {} : chord;
     repaint();
@@ -915,17 +1238,20 @@ void ChordingAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
 void ChordingAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
 {
     const auto index = suggestionAt(event.getPosition());
-    if (index == hoveredSuggestion_)
+    const auto segment = segmentAt(event.getPosition());
+    if (index == hoveredSuggestion_ && segment == hoveredSegment_)
         return;
     hoveredSuggestion_ = index;
+    hoveredSegment_ = segment;
     repaint();
 }
 
 void ChordingAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
 {
-    if (hoveredSuggestion_ < 0)
+    if (hoveredSuggestion_ < 0 && hoveredSegment_ < 0)
         return;
     hoveredSuggestion_ = -1;
+    hoveredSegment_ = -1;
     repaint();
 }
 
@@ -989,6 +1315,21 @@ juce::String ChordingAudioProcessorEditor::keyName(const chording::KeySignature&
 {
     return juce::String(chording::NoteSpelling::tonic(key.root, key.mode, notation))
         + (key.mode == chording::ScaleMode::major ? " major" : " minor");
+}
+
+juce::String ChordingAudioProcessorEditor::moodText(const chording::Mood mood)
+{
+    switch (mood)
+    {
+        case chording::Mood::neutral: return utf8(u8"素直");
+        case chording::Mood::bright: return utf8(u8"明るい");
+        case chording::Mood::melancholy: return utf8(u8"切ない");
+        case chording::Mood::tension: return utf8(u8"緊張");
+        case chording::Mood::surprise: return utf8(u8"意外");
+        case chording::Mood::settle: return utf8(u8"落ち着く");
+        case chording::Mood::lift: return utf8(u8"盛り上がる");
+    }
+    return {};
 }
 
 juce::String ChordingAudioProcessorEditor::roleText(const chording::HarmonicRole role)

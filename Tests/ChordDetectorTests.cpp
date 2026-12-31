@@ -257,7 +257,7 @@ int main()
         {
             for (int style = 0; style < 4; ++style)
             {
-                for (int mood = 0; mood < 5; ++mood)
+                for (int mood = 0; mood < 7; ++mood)
                 {
                     const auto allSuggestions = chording::HarmonyAdvisor::suggest(
                         history.back(),

@@ -4,12 +4,15 @@
 
 #include <array>
 #include <span>
+#include <vector>
 
 namespace chording
 {
 enum class ScaleMode : std::uint8_t { major, minor };
 enum class SuggestionStyle : std::uint8_t { basic, pop, rock, jazz };
-enum class Mood : std::uint8_t { neutral, bright, melancholy, tension, surprise };
+// Where the next chord should take the music.
+// Saved projects store these values as numbers, so new ones go at the end.
+enum class Mood : std::uint8_t { neutral, bright, melancholy, tension, surprise, settle, lift };
 enum class HarmonicRole : std::uint8_t
 {
     tonic,
@@ -51,6 +54,21 @@ struct ChordSuggestion
     bool repeatsHistory = false;    // Followed the same chords earlier in the history.
 };
 
+// The part of a melody that one chord accompanies.
+struct MelodySegment
+{
+    std::array<float, 12> weights {}; // How prominent each pitch class is.
+    std::size_t firstNote = 0;
+    std::size_t noteCount = 0;
+};
+
+// One way to accompany a melody, with one chord per segment.
+struct Harmonisation
+{
+    Mood mood = Mood::neutral;
+    std::vector<ChordResult> chords;
+};
+
 // How strongly a suggestion is recommended relative to the others in the same list.
 enum class RecommendationLevel : std::uint8_t { none, low, medium, high };
 
@@ -71,5 +89,11 @@ public:
         Mood mood,
         bool includeBorrowed,
         std::span<const ChordResult> history) noexcept;
+    // Different progressions that fit the melody, the plainest first. Empty without segments.
+    [[nodiscard]] static std::vector<Harmonisation> harmonise(
+        std::span<const MelodySegment> melody,
+        KeySignature key,
+        SuggestionStyle style,
+        bool includeBorrowed);
 };
 } // namespace chording

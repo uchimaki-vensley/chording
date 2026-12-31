@@ -58,7 +58,7 @@ void ChordingAudioProcessor::applyMidiMessage(const juce::MidiMessage& message) 
     if (message.isNoteOn())
     {
         inputState_.noteOn(channel, message.getNoteNumber());
-        noteOnRevision_.fetch_add(1, std::memory_order_relaxed);
+        ++pendingNoteOns_;
         return;
     }
 
@@ -85,20 +85,71 @@ void ChordingAudioProcessor::clearChannel(const int channel) noexcept
 
 void ChordingAudioProcessor::publishDetection() noexcept
 {
-    publishMidiInput(inputState_.snapshot(), 0);
+    publishMidiInput(inputState_.snapshot(), std::exchange(pendingNoteOns_, 0));
 }
 
 void ChordingAudioProcessor::publishMidiInput(const chording::ChordInputSnapshot& input,
                                             const std::uint64_t noteOns) noexcept
 {
     noteOnRevision_.fetch_add(noteOns, std::memory_order_relaxed);
-    const auto chord = chording::ChordDetector::detect(input.pitchClassMask, input.bass);
+    const auto melody = melodyMode_.load(std::memory_order_relaxed);
+    if (melody && noteOns > 0 && input.top >= 0)
+        queueMelody(input.top);
+    else if (melody && input.noteCount == 0 && activeNoteCount_.load(std::memory_order_relaxed) > 0)
+        queueMelody(-1);
+    // A melody only lights the keys: overlapping notes must not pass for a chord.
+    const auto chord = melody
+        ? chording::ChordResult { -1, input.bass, chording::ChordQuality::none, input.pitchClassMask, 0.0f }
+        : chording::ChordDetector::detect(input.pitchClassMask, input.bass);
     activeNoteCount_.store(input.noteCount, std::memory_order_relaxed);
     publishedChord_.store(encodeChord(chord), std::memory_order_release);
 }
 
+void ChordingAudioProcessor::queueMelody(const int note) noexcept
+{
+    const auto scope = melodyFifo_.write(1);
+    if (scope.blockSize1 > 0)
+        melodyEvents_[static_cast<std::size_t>(scope.startIndex1)]
+            = { note, juce::Time::getMillisecondCounterHiRes() };
+}
+
+void ChordingAudioProcessor::collectMelody()
+{
+    const auto scope = melodyFifo_.read(melodyFifo_.getNumReady());
+    scope.forEach([this](const int index)
+    {
+        const auto& event = melodyEvents_[static_cast<std::size_t>(index)];
+        if (event.note >= 0)
+            melody_.noteOn(event.note, event.timeMs);
+        else
+            melody_.release(event.timeMs);
+        ++melodyVersion_;
+    });
+}
+
+void ChordingAudioProcessor::setMelodyMode(const bool enabled) noexcept
+{
+    melodyMode_.store(enabled, std::memory_order_relaxed);
+    // Keys held during the switch belong to neither the melody nor the history.
+    publishedChord_.store(encodeChord({}), std::memory_order_release);
+    committedRevision_ = noteOnRevision_.load(std::memory_order_relaxed);
+}
+
+bool ChordingAudioProcessor::isMelodyMode() const noexcept
+{
+    return melodyMode_.load(std::memory_order_relaxed);
+}
+
+void ChordingAudioProcessor::clearMelody() noexcept
+{
+    melody_.clear();
+    ++melodyVersion_;
+}
+
 void ChordingAudioProcessor::timerCallback()
 {
+    collectMelody();
+
     const auto current = getCurrentChord();
     const auto revision = noteOnRevision_.load(std::memory_order_relaxed);
     const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -163,6 +214,20 @@ void ChordingAudioProcessor::undoProgression()
         if (progression_.empty())
             return;
         progression_.pop_back();
+    }
+    historyVersion_.fetch_add(1, std::memory_order_release);
+}
+
+void ChordingAudioProcessor::appendProgression(const std::span<const chording::ChordResult> chords)
+{
+    {
+        const std::scoped_lock lock(historyMutex_);
+        for (const auto& chord : chords)
+        {
+            if (progression_.size() == 64)
+                progression_.erase(progression_.begin());
+            progression_.push_back(chord);
+        }
     }
     historyVersion_.fetch_add(1, std::memory_order_release);
 }
@@ -283,7 +348,7 @@ void ChordingAudioProcessor::setStateInformation(const void* data, const int siz
     settings.style = static_cast<chording::SuggestionStyle>(
         std::clamp(state->getIntAttribute("style", 0), 0, 3));
     settings.mood = static_cast<chording::Mood>(
-        std::clamp(state->getIntAttribute("mood", 0), 0, 4));
+        std::clamp(state->getIntAttribute("mood", 0), 0, 6));
     settings.includeBorrowed = state->getBoolAttribute("borrowed", false);
     setSettings(settings);
 

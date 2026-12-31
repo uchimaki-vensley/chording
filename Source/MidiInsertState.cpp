@@ -112,6 +112,7 @@ ChordInputSnapshot MidiInsertState::snapshot() const noexcept
         if (result.bass < 0) result.bass = static_cast<int>(note % 12);
         result.pitchClassMask |= static_cast<std::uint16_t>(1u << (note % 12));
         ++result.noteCount;
+        result.top = static_cast<int>(note);
     }
     return result;
 }

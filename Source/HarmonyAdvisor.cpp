@@ -4,9 +4,11 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <tuple>
+#include <utility>
 
 namespace chording
 {
@@ -554,8 +556,9 @@ float repetitionScore(const Context& context, const Candidate& candidate) noexce
     return best;
 }
 
-float moodScore(const Mood mood, const Candidate& candidate) noexcept
+float moodScore(const Context& context, const Candidate& candidate) noexcept
 {
+    const auto mood = context.mood;
     const auto family = familyOf(candidate.quality);
     const auto dark = family == Family::minor || family == Family::halfDiminished;
     const auto tense = family == Family::dominant || family == Family::diminished
@@ -573,7 +576,27 @@ float moodScore(const Mood mood, const Candidate& candidate) noexcept
             return tense ? 3.0f : family == Family::suspended ? 2.0f
                 : candidate.role == HarmonicRole::dominant ? 2.0f : 0.0f;
         case Mood::surprise:
-            return candidate.chromatic ? 4.0f : 0.0f;
+            return candidate.chromatic ? 6.0f : 0.0f;
+        case Mood::settle:
+            if (candidate.chromatic)
+                return -4.0f;
+            if (candidate.role == HarmonicRole::tonic)
+                return candidate.bassInterval < 0 ? 5.0f : 2.0f;
+            return candidate.role == HarmonicRole::relative ? 2.0f
+                : candidate.role == HarmonicRole::predominant ? 0.5f : -3.0f;
+        case Mood::lift:
+        {
+            // Energy comes from chords that push on, and from a root that climbs by step.
+            const auto climb = context.length == 0 ? 0 : wrap(candidate.interval - context.current().interval);
+            const auto climbing = climb == 1 || climb == 2 ? 1.5f : 0.0f;
+            if (family == Family::diminished || family == Family::halfDiminished)
+                return climbing - 1.0f;
+            if (candidate.role == HarmonicRole::dominant)
+                return climbing + (family == Family::minor ? 0.0f : candidate.chromatic ? 2.5f : 3.5f);
+            if (candidate.role == HarmonicRole::predominant || candidate.role == HarmonicRole::borrowed)
+                return climbing + (family == Family::major ? 3.0f : 0.0f);
+            return climbing - 2.0f;
+        }
     }
     return 0.0f;
 }
@@ -836,6 +859,123 @@ ChordResult resolutionOf(const Context& context, const Candidate& candidate) noe
 }
 
 // ---------------------------------------------------------------------------
+// Harmonising a melody
+
+// How well a chord accompanies a segment, from about -20 (clashes) to 12 (all chord tones).
+float melodyFit(const MelodySegment& segment, const ChordResult& chord, const KeySignature key) noexcept
+{
+    auto total = 0.0f;
+    auto fit = 0.0f;
+    auto shared = false;
+    for (int pitch = 0; pitch < 12; ++pitch)
+    {
+        const auto weight = segment.weights[static_cast<std::size_t>(pitch)];
+        if (weight <= 0.0f)
+            continue;
+        total += weight;
+        const auto has = [&](const int pitchClass)
+        {
+            return (chord.pitchClassMask & (1u << wrap(pitchClass))) != 0;
+        };
+        if (has(pitch))
+        {
+            fit += weight;
+            shared = true;
+        }
+        else if (has(pitch - 1))
+            fit -= weight; // A semitone above a chord tone is the harshest clash.
+        else
+            fit -= weight * (degreeOf(wrap(pitch - key.root), key.mode) >= 0 ? 0.3f : 0.6f);
+    }
+    // A chord without any note of the melody sounds like a mistake.
+    return total > 0.0f ? 12.0f * fit / total - (shared ? 0.0f : 8.0f) : 0.0f;
+}
+
+bool sameHarmony(const std::vector<ChordResult>& left, const std::vector<ChordResult>& right) noexcept
+{
+    return std::ranges::equal(left, right, [](const auto& a, const auto& b)
+    {
+        return a.root == b.root && familyOf(a.quality) == familyOf(b.quality);
+    });
+}
+
+// The best progression for the melody in one mood that is not among those taken.
+std::vector<ChordResult> harmoniseIn(const Mood mood, const std::span<const MelodySegment> melody,
+                                     const KeySignature key, const SuggestionStyle style,
+                                     const bool includeBorrowed, const std::span<const Harmonisation> taken)
+{
+    struct Path
+    {
+        std::vector<ChordResult> chords;
+        float score = 0.0f;
+        int chromatic = 0;
+    };
+    constexpr std::size_t beamWidth = 24;
+    const auto chromaticLimit = std::max(1, static_cast<int>(melody.size()) / (mood == Mood::surprise ? 2 : 4));
+
+    // The plain moods leave the key only where the melody itself does.
+    const auto plain = mood == Mood::settle || mood == Mood::bright
+        || (mood == Mood::neutral && style != SuggestionStyle::jazz);
+
+    std::vector<Path> beam(1);
+    for (std::size_t position = 0; position < melody.size(); ++position)
+    {
+        std::vector<Path> extended;
+        for (const auto& path : beam)
+        {
+            const auto current = path.chords.empty() ? ChordResult {} : path.chords.back();
+            const auto context = makeContext(current, key, style, mood, path.chords);
+            const auto candidates = collectCandidates(context, includeBorrowed);
+            for (std::size_t index = 0; index < candidates.size; ++index)
+            {
+                const auto& candidate = candidates.items[index];
+                const auto root = wrap(key.root + candidate.interval);
+                const auto bass = candidate.bassInterval < 0 ? root : wrap(key.root + candidate.bassInterval);
+                const ChordResult chord { root, bass, candidate.quality,
+                                          ChordDetector::pitchClassMaskFor(root, candidate.quality), 1.0f };
+                const auto family = familyOf(candidate.quality);
+                if (context.length > 0 && context.current().interval == candidate.interval
+                    && context.current().family == family)
+                    continue;
+                if (candidate.chromatic && path.chromatic >= chromaticLimit)
+                    continue;
+
+                auto score = path.score + candidate.prior + transitionScore(context, candidate)
+                    + patternScore(context, candidate) + moodScore(context, candidate)
+                    + voiceLeadingScore(context, current, chord)
+                    + melodyFit(melody[position], chord, key);
+                // Phrases begin and end on firm ground, most often on the tonic at the end.
+                const auto firm = candidate.bassInterval < 0 && ! candidate.chromatic && family != Family::suspended;
+                if ((position == 0 || position + 1 == melody.size()) && ! firm)
+                    score -= 10.0f;
+                if (position + 1 == melody.size() && candidate.role == HarmonicRole::tonic)
+                    score += 4.0f;
+                if (candidate.chromatic && plain)
+                    score -= 6.0f;
+                // Suspended chords clash with little, so they would otherwise turn up everywhere.
+                if (family == Family::suspended)
+                    score -= 3.0f;
+
+                auto next = path;
+                next.chords.push_back(chord);
+                next.score = score;
+                next.chromatic += candidate.chromatic ? 1 : 0;
+                extended.push_back(std::move(next));
+            }
+        }
+        std::ranges::stable_sort(extended, std::ranges::greater {}, &Path::score);
+        if (extended.size() > beamWidth)
+            extended.resize(beamWidth);
+        beam = std::move(extended);
+    }
+
+    for (auto& path : beam)
+        if (std::ranges::none_of(taken, [&](const auto& other) { return sameHarmony(other.chords, path.chords); }))
+            return std::move(path.chords);
+    return {};
+}
+
+// ---------------------------------------------------------------------------
 // Key estimation
 
 float keyFit(const Step& step, const ScaleMode mode) noexcept
@@ -1020,7 +1160,7 @@ std::array<ChordSuggestion, 6> HarmonyAdvisor::suggest(
         const auto score = 6.0f + candidate.prior
             + transitionScore(context, candidate)
             + pattern + repetition
-            + moodScore(mood, candidate)
+            + moodScore(context, candidate)
             + voiceLeadingScore(context, current, chord);
         ranked[rankedSize++] = { { chord, candidate.role, score, reasonFor(candidate, style),
                                    resolutionOf(context, candidate), pattern >= recognisedPattern,
@@ -1058,5 +1198,19 @@ std::array<ChordSuggestion, 6> HarmonyAdvisor::suggest(
     std::stable_sort(suggestions.begin(), suggestions.end(),
         [](const ChordSuggestion& left, const ChordSuggestion& right) { return left.score > right.score; });
     return suggestions;
+}
+
+std::vector<Harmonisation> HarmonyAdvisor::harmonise(
+    const std::span<const MelodySegment> melody, const KeySignature key,
+    const SuggestionStyle style, const bool includeBorrowed)
+{
+    std::vector<Harmonisation> results;
+    if (melody.empty())
+        return results;
+    for (const auto mood : { Mood::neutral, Mood::settle, Mood::lift, Mood::melancholy,
+                             Mood::bright, Mood::surprise })
+        if (auto chords = harmoniseIn(mood, melody, key, style, includeBorrowed, results); ! chords.empty())
+            results.push_back({ mood, std::move(chords) });
+    return results;
 }
 } // namespace chording

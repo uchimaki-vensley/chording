@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include "PluginProcessor.h"
+#include "ProgressionCatalog.h"
 
 #include <array>
 #include <cstdint>
@@ -16,9 +17,9 @@ class ChordingAudioProcessorEditor final : public juce::AudioProcessorEditor,
 {
 public:
     static constexpr int defaultWidth = 1100;
-    static constexpr int defaultHeight = 720;
+    static constexpr int defaultHeight = 770;
     static constexpr int minimumWidth = 1000;
-    static constexpr int minimumHeight = 660;
+    static constexpr int minimumHeight = 710;
     static constexpr int maximumWidth = 1600;
     static constexpr int maximumHeight = 1040;
 
@@ -95,10 +96,15 @@ private:
 
     void timerCallback() override;
     void refreshModel();
+    void refreshMelody();
+    void showMode();
     void refreshIfChanged();
     void updateHistoryButtons();
     [[nodiscard]] int suggestionAt(juce::Point<int>) const;
+    [[nodiscard]] int segmentAt(juce::Point<int>) const;
+    [[nodiscard]] juce::Rectangle<int> segmentCell(std::size_t index) const;
     [[nodiscard]] int previewedSuggestion() const;
+    [[nodiscard]] const chording::Harmonisation* shownHarmonisation() const;
 
     void paintHeader(juce::Graphics&) const;
     void paintCurrentChord(juce::Graphics&) const;
@@ -107,6 +113,9 @@ private:
     void paintRecommendationLegend(juce::Graphics&, juce::Rectangle<int>) const;
     void paintSuggestion(juce::Graphics&, std::size_t index) const;
     void paintProgression(juce::Graphics&) const;
+    void paintPattern(juce::Graphics&) const;
+    void paintMelody(juce::Graphics&) const;
+    void paintHarmonisations(juce::Graphics&) const;
     void applyControls();
     void populateKeyMenu();
     void copyProgression() const;
@@ -117,6 +126,7 @@ private:
     [[nodiscard]] juce::String chordName(const chording::ChordResult&) const;
     [[nodiscard]] juce::String degreeName(const chording::ChordResult&) const;
     [[nodiscard]] static juce::String keyName(const chording::KeySignature&, chording::Notation);
+    static juce::String moodText(chording::Mood);
     static juce::String roleText(chording::HarmonicRole);
     static juce::String roleDescription(chording::HarmonicRole);
     [[nodiscard]] juce::String suggestionDescription(const chording::ChordSuggestion&) const;
@@ -127,7 +137,16 @@ private:
 
     juce::ComboBox keyBox_;
     juce::ComboBox styleBox_;
-    juce::ComboBox moodBox_;
+    static constexpr std::array directionMoods {
+        chording::Mood::settle, chording::Mood::lift, chording::Mood::melancholy,
+        chording::Mood::surprise, chording::Mood::bright, chording::Mood::tension
+    };
+    static constexpr std::array chordCounts { 0, 2, 3, 4, 6, 8 }; // 0 is automatic.
+    std::array<juce::TextButton, directionMoods.size()> directionButtons_;
+    std::array<juce::TextButton, chordCounts.size()> countButtons_;
+    juce::TextButton melodyButton_;
+    juce::TextButton clearMelodyButton_;
+    juce::TextButton useMelodyButton_;
     juce::ToggleButton borrowedToggle_;
     NotationSwitch notationButton_;
     juce::TextButton pauseButton_;
@@ -148,6 +167,18 @@ private:
     chording::KeySignature effectiveKey_;
     chording::NoteSpelling spelling_;
     ChordingAudioProcessor::Settings settings_;
+    chording::ProgressionMatch pattern_;
+
+    bool melodyMode_ = false;
+    int chordCount_ = 0;
+    std::vector<chording::MelodyNote> melody_;
+    std::vector<chording::MelodySegment> segments_;
+    std::vector<chording::Harmonisation> harmonisations_;
+    chording::KeySignature melodyKey_;
+    chording::NoteSpelling melodySpelling_;
+    chording::Mood shownMood_ = chording::Mood::neutral;
+    int hoveredSegment_ = -1;
+    std::uint64_t melodyVersion_ = 0;
     std::uint64_t historyVersion_ = 0;
     std::uint64_t settingsVersion_ = 0;
     int activeNotes_ = 0;
@@ -157,13 +188,15 @@ private:
     juce::Rectangle<int> titleArea_;
     juce::Rectangle<int> keyLabelArea_;
     juce::Rectangle<int> styleLabelArea_;
-    juce::Rectangle<int> moodLabelArea_;
+    juce::Rectangle<int> choiceArea_;
+    juce::Rectangle<int> melodyArea_;
     juce::Rectangle<int> currentArea_;
     juce::Rectangle<int> keyboardArea_;
     juce::Rectangle<int> suggestionsArea_;
     juce::Rectangle<int> progressionArea_;
     juce::Rectangle<int> progressionHeading_;
     juce::Rectangle<int> chipArea_;
+    juce::Rectangle<int> patternArea_;
     chording::ChordResult selectedChord_;
     int hoveredSuggestion_ = -1;
 

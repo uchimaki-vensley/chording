@@ -11,6 +11,7 @@ struct ChordInputSnapshot
     std::uint16_t pitchClassMask = 0;
     int bass = -1;
     int noteCount = 0;
+    int top = -1; // MIDI number of the highest note.
 };
 
 class ChordInputState
