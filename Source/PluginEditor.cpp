@@ -312,8 +312,12 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     useMelodyButton_.setButtonText(utf8(u8"進行履歴に追加"));
     useMelodyButton_.setTooltip(utf8(u8"選んでいる進行を履歴の最後に加えます。履歴からMIDIに書き出せます"));
 
-    const std::array<juce::Component*, 10> controls {
-        &melodyButton_, &clearMelodyButton_, &useMelodyButton_,
+    holdButton_.setButtonText(utf8(u8"候補を固定"));
+    holdButton_.setTooltip(utf8(u8"候補を今のまま残します。固定中に弾いた音は進行履歴に入らないので、候補を順に試せます"));
+    holdButton_.setColour(juce::TextButton::buttonOnColourId, recommend);
+
+    const std::array<juce::Component*, 11> controls {
+        &holdButton_, &melodyButton_, &clearMelodyButton_, &useMelodyButton_,
         &borrowedToggle_, &notationButton_, &pauseButton_,
         &undoButton_, &clearButton_, &copyButton_, &midiButton_
     };
@@ -354,6 +358,14 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
 
     keyBox_.onChange = [this] { applyControls(); };
     styleBox_.onChange = [this] { applyControls(); };
+    holdButton_.onClick = [this]
+    {
+        if (suggestionsHeld_)
+            processor_.releaseSuggestions();
+        else
+            processor_.holdSuggestions(displayedChord_);
+        refreshModel();
+    };
     melodyButton_.onClick = [this]
     {
         processor_.setMelodyMode(! processor_.isMelodyMode());
@@ -484,10 +496,19 @@ void ChordingAudioProcessorEditor::refreshModel()
     progression_ = processor_.getProgression();
     settings_ = processor_.getSettings();
 
+    const auto unrecorded = processor_.getUnrecordedChord();
+    displayedChord_ = currentChord_.isValid() ? currentChord_
+        : unrecorded.isValid() ? unrecorded
+        : (progression_.empty() ? chording::ChordResult {} : progression_.back());
+    const auto heldFor = processor_.getHeldSuggestionChord();
+    suggestionsHeld_ = heldFor.isValid();
+    suggestionSource_ = suggestionsHeld_ ? heldFor : displayedChord_;
+
+    // Chords tried while the suggestions are held do not move the key either.
     auto keyHistory = progression_;
-    if (currentChord_.isValid()
-        && (keyHistory.empty() || keyHistory.back() != currentChord_))
-        keyHistory.push_back(currentChord_);
+    if (suggestionSource_.isValid()
+        && (keyHistory.empty() || keyHistory.back() != suggestionSource_))
+        keyHistory.push_back(suggestionSource_);
 
     effectiveKey_ = settings_.automaticKey
         ? chording::HarmonyAdvisor::estimateKey(keyHistory)
@@ -495,11 +516,9 @@ void ChordingAudioProcessorEditor::refreshModel()
 
     spelling_ = { settings_.notation, effectiveKey_ };
 
-    displayedChord_ = currentChord_.isValid() ? currentChord_
-        : (progression_.empty() ? chording::ChordResult {} : progression_.back());
     alternatives_ = chording::ChordDetector::detectAlternatives(displayedChord_.pitchClassMask,
                                                                  displayedChord_.bass);
-    suggestions_ = chording::HarmonyAdvisor::suggest(displayedChord_, effectiveKey_, settings_.style,
+    suggestions_ = chording::HarmonyAdvisor::suggest(suggestionSource_, effectiveKey_, settings_.style,
                                                       settings_.mood, settings_.includeBorrowed,
                                                       progression_);
     recommendationLevels_ = chording::HarmonyAdvisor::recommendationLevels(suggestions_);
@@ -545,6 +564,8 @@ void ChordingAudioProcessorEditor::showMode()
         countButtons_[index].setVisible(melodyMode_);
         countButtons_[index].setToggleState(chordCounts[index] == chordCount_, juce::dontSendNotification);
     }
+    holdButton_.setVisible(! melodyMode_ && suggestionSource_.isValid());
+    holdButton_.setToggleState(suggestionsHeld_, juce::dontSendNotification);
     clearMelodyButton_.setVisible(melodyMode_);
     useMelodyButton_.setVisible(melodyMode_);
     clearMelodyButton_.setEnabled(! melody_.empty());
@@ -612,6 +633,7 @@ void ChordingAudioProcessorEditor::resized()
     melodyActions.removeFromLeft(8);
     clearMelodyButton_.setBounds(melodyActions.removeFromLeft(136));
 
+    holdButton_.setBounds(suggestionsArea_.withHeight(28).withTrimmedRight(186).removeFromRight(96).translated(0, -1));
     auto rows = suggestionsArea_.withTrimmedTop(34);
     choiceArea_ = rows.removeFromTop(32);
     rows.removeFromTop(10);
@@ -796,7 +818,7 @@ void ChordingAudioProcessorEditor::paintSuggestions(juce::Graphics& graphics) co
     graphics.setFont(font(18.0f, juce::Font::bold));
     graphics.drawText(utf8(u8"次の候補"), heading.removeFromLeft(84), juce::Justification::centredLeft);
 
-    if (! displayedChord_.isValid())
+    if (! suggestionSource_.isValid())
     {
         graphics.setColour(textMuted);
         graphics.setFont(font(17.0f));
@@ -805,11 +827,16 @@ void ChordingAudioProcessorEditor::paintSuggestions(juce::Graphics& graphics) co
     else
     {
         paintRecommendationLegend(graphics, heading.removeFromRight(182));
-        graphics.setColour(textMuted);
+        heading.setRight(holdButton_.getX() - 8);
+        graphics.setColour(suggestionsHeld_ ? recommend : textMuted);
         graphics.setFont(font(17.0f));
-        graphics.drawText((settings_.automaticKey ? utf8(u8"推定キー ") : utf8(u8"固定キー "))
-                              + keyName(effectiveKey_, settings_.notation),
-                          heading, juce::Justification::centredLeft);
+        if (suggestionsHeld_)
+            graphics.drawFittedText(chordName(suggestionSource_) + utf8(u8" の次で固定中"), heading,
+                                    juce::Justification::centredLeft, 1);
+        else
+            graphics.drawText((settings_.automaticKey ? utf8(u8"推定キー ") : utf8(u8"固定キー "))
+                                  + keyName(effectiveKey_, settings_.notation),
+                              heading, juce::Justification::centredLeft);
     }
 
     for (std::size_t index = 0; index < suggestions_.size(); ++index)
@@ -849,7 +876,7 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
 
     const auto row = suggestionRows_[index];
     // Before anything is played there is nothing to rank against, so no level is shown.
-    const auto style = levelStyle(displayedChord_.isValid() ? recommendationLevels_[index]
+    const auto style = levelStyle(suggestionSource_.isValid() ? recommendationLevels_[index]
                                                             : chording::RecommendationLevel::none);
     const auto selected = suggestion.chord == selectedChord_;
     const auto hovered = static_cast<int>(index) == hoveredSuggestion_;
@@ -858,9 +885,10 @@ void ChordingAudioProcessorEditor::paintSuggestion(juce::Graphics& graphics, con
     graphics.fillRoundedRectangle(row.toFloat(), 6.0f);
     graphics.setColour(style.fill);
     graphics.fillRoundedRectangle(row.toFloat(), 6.0f);
-    if (selected)
+    const auto tried = static_cast<int>(index) == triedSuggestion();
+    if (tried || selected)
     {
-        graphics.setColour(recommend);
+        graphics.setColour(tried ? mint : recommend);
         graphics.drawRoundedRectangle(row.toFloat().reduced(1.0f), 5.0f, 2.0f);
     }
 
@@ -925,11 +953,11 @@ void ChordingAudioProcessorEditor::paintProgression(juce::Graphics& graphics) co
     auto status = heading.withRight(pauseButton_.getX() - 12).removeFromRight(120);
     graphics.setColour(textMuted);
     const auto statusText = melodyMode_ ? utf8(u8"メロディ入力中")
-        : paused ? utf8(u8"記録停止中") : utf8(u8"記録中");
+        : paused ? utf8(u8"記録停止中") : suggestionsHeld_ ? utf8(u8"試し弾き中") : utf8(u8"記録中");
     graphics.drawText(statusText, status, juce::Justification::centredRight);
     const auto statusWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(
         font(17.0f), statusText));
-    graphics.setColour(melodyMode_ ? textMuted : paused ? coral : mint);
+    graphics.setColour(melodyMode_ ? textMuted : paused ? coral : suggestionsHeld_ ? recommend : mint);
     graphics.fillEllipse(static_cast<float>(status.getRight() - statusWidth - 14),
                          static_cast<float>(status.getCentreY()) - 4.0f, 8.0f, 8.0f);
 
@@ -1217,6 +1245,26 @@ int ChordingAudioProcessorEditor::previewedSuggestion() const
         if (selectedChord_.isValid() && suggestions_[index].chord == selectedChord_)
             return static_cast<int>(index);
     return -1;
+}
+
+// The row of the chord being tried while the suggestions are held. An inversion counts as
+// its root position chord unless it is listed itself.
+int ChordingAudioProcessorEditor::triedSuggestion() const
+{
+    if (! suggestionsHeld_ || ! displayedChord_.isValid() || displayedChord_ == suggestionSource_)
+        return -1;
+    auto sameChord = -1;
+    for (std::size_t index = 0; index < suggestions_.size(); ++index)
+    {
+        const auto& chord = suggestions_[index].chord;
+        if (chord.root != displayedChord_.root || chord.quality != displayedChord_.quality)
+            continue;
+        if (chord.bass == displayedChord_.bass)
+            return static_cast<int>(index);
+        if (chord.bass == chord.root)
+            sameChord = static_cast<int>(index);
+    }
+    return sameChord;
 }
 
 void ChordingAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)

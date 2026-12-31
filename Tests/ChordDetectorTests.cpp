@@ -66,6 +66,17 @@ int main()
     expectName("C7", { 0, 4, 7, 10 }, 0);
     expectName("Cm7", { 0, 3, 7, 10 }, 0);
     expectName("Cm7b5", { 0, 3, 6, 10 }, 0);
+    // Without its fifth a minor seventh stays one, whatever the root.
+    for (int root = 0; root < 12; ++root)
+        expectName(chording::ChordDetector::pitchClassName(root, false) + "m7",
+                   { root, root + 3, root + 10 }, root);
+    expectName("C7", { 0, 4, 10 }, 0);
+    expectName("Cmaj7", { 0, 4, 11 }, 0);
+    // Two notes a sixth apart are a chord without its fifth, not an augmented one.
+    expectName("C", { 0, 4 }, 0);
+    expectName("C/E", { 0, 4 }, 4);
+    expectName("Am", { 9, 0 }, 9);
+    expectName("Am/C", { 9, 0 }, 0);
     expectName("C/E", { 0, 4, 7 }, 4);
     expectName("Bb", { 10, 2, 5 }, 10, true);
     expectName("D7/F#", { 2, 6, 9, 0 }, 6);

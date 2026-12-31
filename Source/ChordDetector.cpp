@@ -93,6 +93,22 @@ float ambiguityPenalty(const ChordQuality quality) noexcept
     }
 }
 
+// A perfect fifth is often left out, so its absence says little. An altered fifth is what
+// names a chord, so it has to be played; an augmented chord also needs its third, or it is
+// just a sixth.
+float omissionPenalty(const ChordTemplate& chordTemplate, const std::uint16_t played) noexcept
+{
+    constexpr auto third = bits({ 4 });
+    constexpr auto alteredFifths = bits({ 6, 8 });
+    const auto missing = static_cast<std::uint16_t>(chordTemplate.intervals & ~played);
+    const auto hasPerfectFifth = (chordTemplate.intervals & bits({ 7 })) != 0;
+    if (! hasPerfectFifth && (missing & alteredFifths) != 0)
+        return 2.0f;
+    if (chordTemplate.quality == ChordQuality::augmented && (missing & third) != 0)
+        return 2.0f;
+    return 0.0f;
+}
+
 std::string_view suffixFor(const ChordQuality quality)
 {
     for (const auto& chordTemplate : templates)
@@ -158,6 +174,7 @@ std::array<ChordResult, 3> ChordDetector::detectAlternatives(
             if (root == bassPitchClass)
                 score += 0.75f;
             score -= ambiguityPenalty(chordTemplate.quality);
+            score -= omissionPenalty(chordTemplate, relative);
 
             const auto precision = static_cast<float>(matched) / static_cast<float>(inputCount);
             const auto coverage = static_cast<float>(matched) / static_cast<float>(expected);
