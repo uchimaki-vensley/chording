@@ -80,6 +80,15 @@ public:
     void setCapturePaused(bool paused) noexcept;
     [[nodiscard]] bool isCapturePaused() const noexcept;
 
+    // Holds the suggestions for one chord, so several of them can be tried in turn: what is
+    // played meanwhile is not recorded. Changing the history or starting a melody ends it.
+    void holdSuggestions(const chording::ChordResult& chord);
+    void releaseSuggestions();
+    // The chord the suggestions are held for; invalid when they follow the playing.
+    [[nodiscard]] chording::ChordResult getHeldSuggestionChord() const;
+    // The last chord played without being recorded; invalid when the history is up to date.
+    [[nodiscard]] chording::ChordResult getUnrecordedChord() const;
+
 private:
     void timerCallback() override;
     void applyMidiMessage(const juce::MidiMessage& message) noexcept;
@@ -100,6 +109,8 @@ private:
 
     mutable std::mutex historyMutex_;
     std::vector<chording::ChordResult> progression_;
+    chording::ChordResult heldSuggestionChord_;
+    chording::ChordResult unrecordedChord_;
     std::atomic<std::uint64_t> historyVersion_ { 0 };
 
     // Melody notes on their way from the MIDI thread to the message thread.

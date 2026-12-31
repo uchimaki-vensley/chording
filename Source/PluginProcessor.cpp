@@ -130,6 +130,7 @@ void ChordingAudioProcessor::collectMelody()
 void ChordingAudioProcessor::setMelodyMode(const bool enabled) noexcept
 {
     melodyMode_.store(enabled, std::memory_order_relaxed);
+    releaseSuggestions();
     // Keys held during the switch belong to neither the melody nor the history.
     publishedChord_.store(encodeChord({}), std::memory_order_release);
     committedRevision_ = noteOnRevision_.load(std::memory_order_relaxed);
@@ -162,15 +163,21 @@ void ChordingAudioProcessor::timerCallback()
         return;
     }
 
-    if (! current.isValid() || capturePaused_.load(std::memory_order_relaxed)
-        || candidateRevision_ == committedRevision_ || now - candidateStartedMs_ < captureDelayMs)
+    if (! current.isValid() || candidateRevision_ == committedRevision_ || now - candidateStartedMs_ < captureDelayMs)
         return;
 
     {
         const std::scoped_lock lock(historyMutex_);
-        if (progression_.size() == 64)
-            progression_.erase(progression_.begin());
-        progression_.push_back(current);
+        if (capturePaused_.load(std::memory_order_relaxed) || heldSuggestionChord_.isValid())
+        {
+            unrecordedChord_ = current;
+        }
+        else
+        {
+            if (progression_.size() == 64)
+                progression_.erase(progression_.begin());
+            progression_.push_back(current);
+        }
     }
     committedRevision_ = candidateRevision_;
     historyVersion_.fetch_add(1, std::memory_order_release);
@@ -202,6 +209,8 @@ void ChordingAudioProcessor::clearProgression()
     {
         const std::scoped_lock lock(historyMutex_);
         progression_.clear();
+        heldSuggestionChord_ = {};
+        unrecordedChord_ = {};
     }
     committedRevision_ = noteOnRevision_.load(std::memory_order_relaxed);
     historyVersion_.fetch_add(1, std::memory_order_release);
@@ -214,6 +223,8 @@ void ChordingAudioProcessor::undoProgression()
         if (progression_.empty())
             return;
         progression_.pop_back();
+        heldSuggestionChord_ = {};
+        unrecordedChord_ = {};
     }
     historyVersion_.fetch_add(1, std::memory_order_release);
 }
@@ -228,6 +239,8 @@ void ChordingAudioProcessor::appendProgression(const std::span<const chording::C
                 progression_.erase(progression_.begin());
             progression_.push_back(chord);
         }
+        heldSuggestionChord_ = {};
+        unrecordedChord_ = {};
     }
     historyVersion_.fetch_add(1, std::memory_order_release);
 }
@@ -265,7 +278,40 @@ std::uint64_t ChordingAudioProcessor::getSettingsVersion() const noexcept
 void ChordingAudioProcessor::setCapturePaused(const bool paused) noexcept
 {
     capturePaused_.store(paused, std::memory_order_relaxed);
+    {
+        const std::scoped_lock lock(historyMutex_);
+        unrecordedChord_ = {};
+    }
     committedRevision_ = noteOnRevision_.load(std::memory_order_relaxed);
+    historyVersion_.fetch_add(1, std::memory_order_release);
+}
+
+void ChordingAudioProcessor::holdSuggestions(const chording::ChordResult& chord)
+{
+    {
+        const std::scoped_lock lock(historyMutex_);
+        heldSuggestionChord_ = chord;
+        unrecordedChord_ = {};
+    }
+    committedRevision_ = noteOnRevision_.load(std::memory_order_relaxed);
+    historyVersion_.fetch_add(1, std::memory_order_release);
+}
+
+void ChordingAudioProcessor::releaseSuggestions()
+{
+    holdSuggestions({});
+}
+
+chording::ChordResult ChordingAudioProcessor::getHeldSuggestionChord() const
+{
+    const std::scoped_lock lock(historyMutex_);
+    return heldSuggestionChord_;
+}
+
+chording::ChordResult ChordingAudioProcessor::getUnrecordedChord() const
+{
+    const std::scoped_lock lock(historyMutex_);
+    return unrecordedChord_;
 }
 
 bool ChordingAudioProcessor::isCapturePaused() const noexcept
@@ -374,6 +420,8 @@ void ChordingAudioProcessor::setStateInformation(const void* data, const int siz
     {
         const std::scoped_lock lock(historyMutex_);
         progression_ = std::move(restored);
+        heldSuggestionChord_ = {};
+        unrecordedChord_ = {};
     }
     historyVersion_.fetch_add(1, std::memory_order_release);
 }

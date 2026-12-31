@@ -104,6 +104,7 @@ private:
     [[nodiscard]] int segmentAt(juce::Point<int>) const;
     [[nodiscard]] juce::Rectangle<int> segmentCell(std::size_t index) const;
     [[nodiscard]] int previewedSuggestion() const;
+    [[nodiscard]] int triedSuggestion() const;
     [[nodiscard]] const chording::Harmonisation* shownHarmonisation() const;
 
     void paintHeader(juce::Graphics&) const;
@@ -144,6 +145,7 @@ private:
     static constexpr std::array chordCounts { 0, 2, 3, 4, 6, 8 }; // 0 is automatic.
     std::array<juce::TextButton, directionMoods.size()> directionButtons_;
     std::array<juce::TextButton, chordCounts.size()> countButtons_;
+    juce::TextButton holdButton_;
     juce::TextButton melodyButton_;
     juce::TextButton clearMelodyButton_;
     juce::TextButton useMelodyButton_;
@@ -158,8 +160,11 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
     chording::ChordResult currentChord_;
-    // The chord on display: the held one, or the last recorded one once the keys are released.
+    // The chord on display: the held one, or the last one played once the keys are released.
     chording::ChordResult displayedChord_;
+    // The chord the suggestions follow: the one on display, unless they are held for another.
+    chording::ChordResult suggestionSource_;
+    bool suggestionsHeld_ = false;
     std::array<chording::ChordResult, 3> alternatives_ {};
     std::vector<chording::ChordResult> progression_;
     Suggestions suggestions_ {};
