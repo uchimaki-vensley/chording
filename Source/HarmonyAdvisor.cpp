@@ -32,6 +32,10 @@ Family familyOf(const ChordQuality quality) noexcept
         case ChordQuality::major69:
         case ChordQuality::major7:
         case ChordQuality::major9:
+        case ChordQuality::major13:
+        case ChordQuality::major7Add13:
+        case ChordQuality::major7Sharp11:
+        case ChordQuality::major9Sharp11:
         case ChordQuality::add9:
         case ChordQuality::majorFlat5: return Family::major;
         case ChordQuality::minor:
@@ -39,6 +43,10 @@ Family familyOf(const ChordQuality quality) noexcept
         case ChordQuality::minor7:
         case ChordQuality::minor9:
         case ChordQuality::minorAdd9:
+        case ChordQuality::minor11:
+        case ChordQuality::minor13:
+        case ChordQuality::minor69:
+        case ChordQuality::minor7Add11:
         case ChordQuality::minorMajor7: return Family::minor;
         case ChordQuality::diminished:
         case ChordQuality::diminished7: return Family::diminished;
@@ -52,6 +60,7 @@ Family familyOf(const ChordQuality quality) noexcept
         case ChordQuality::dominant9:
         case ChordQuality::dominant11:
         case ChordQuality::dominant13:
+        case ChordQuality::dominant7Add13:
         case ChordQuality::dominant7Flat5:
         case ChordQuality::dominant7Sharp5:
         case ChordQuality::dominant7Flat9:

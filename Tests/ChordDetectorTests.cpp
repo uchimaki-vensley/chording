@@ -71,6 +71,20 @@ int main()
         expectName(chording::ChordDetector::pitchClassName(root, false) + "m7",
                    { root, root + 3, root + 10 }, root);
     expectName("C7", { 0, 4, 10 }, 0);
+    // Tensions keep the name of the chord in the bass...
+    expectName("Cm7(11)", { 0, 3, 5, 7, 10 }, 0);
+    expectName("Cm11", { 0, 2, 3, 5, 7, 10 }, 0);
+    expectName("Cm13", { 0, 2, 3, 5, 7, 9, 10 }, 0);
+    expectName("Cm69", { 0, 2, 3, 7, 9 }, 0);
+    expectName("Cmaj7(13)", { 0, 4, 7, 9, 11 }, 0);
+    expectName("Cmaj13", { 0, 2, 4, 7, 9, 11 }, 0);
+    expectName("Cmaj7#11", { 0, 4, 6, 7, 11 }, 0);
+    expectName("Cmaj9#11", { 0, 2, 4, 6, 7, 11 }, 0);
+    expectName("C7(13)", { 0, 4, 9, 10 }, 0);
+    // ...and the same notes over another root keep theirs.
+    expectName("Am9", { 0, 4, 7, 9, 11 }, 9);
+    expectName("Eb69", { 0, 3, 5, 7, 10 }, 3, true);
+    expectName("F9sus4", { 0, 3, 5, 7, 10 }, 5);
     expectName("Cmaj7", { 0, 4, 11 }, 0);
     // Two notes a sixth apart are a chord without its fifth, not an augmented one.
     expectName("C", { 0, 4 }, 0);

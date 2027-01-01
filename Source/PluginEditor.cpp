@@ -309,6 +309,7 @@ ChordingAudioProcessorEditor::ChordingAudioProcessorEditor(ChordingAudioProcesso
     melodyButton_.setTooltip(utf8(u8"弾いたメロディに合うコード進行を出します。その間の音は進行履歴に入りません"));
     melodyButton_.setColour(juce::TextButton::buttonOnColourId, mint);
     clearMelodyButton_.setButtonText(utf8(u8"メロディを消す"));
+    clearMelodyButton_.setTooltip(utf8(u8"別のメロディを弾くときに押します"));
     useMelodyButton_.setButtonText(utf8(u8"進行履歴に追加"));
     useMelodyButton_.setTooltip(utf8(u8"選んでいる進行を履歴の最後に加えます。履歴からMIDIに書き出せます"));
 
@@ -574,7 +575,10 @@ void ChordingAudioProcessorEditor::showMode()
 
 void ChordingAudioProcessorEditor::updateHistoryButtons()
 {
-    for (auto* button : { &undoButton_, &clearButton_, &copyButton_ })
+    const auto restores = processor_.canRestoreProgression();
+    undoButton_.setButtonText(restores ? utf8(u8"消去を戻す") : utf8(u8"1つ取り消す"));
+    undoButton_.setEnabled(restores || ! progression_.empty());
+    for (auto* button : { &clearButton_, &copyButton_ })
         button->setEnabled(! progression_.empty());
     midiButton_.setEnabled(! progression_.empty());
 }
@@ -1114,7 +1118,7 @@ void ChordingAudioProcessorEditor::paintMelody(juce::Graphics& graphics) const
         graphics.setFont(font(24.0f));
         graphics.drawText(utf8(u8"メロディを1音ずつ弾いてください"), area.removeFromTop(40), juce::Justification::centredLeft);
         graphics.setFont(font(17.0f));
-        graphics.drawText(utf8(u8"2秒以上あけて弾くと、新しいメロディになります"), area, juce::Justification::centredLeft);
+        graphics.drawText(utf8(u8"途中で間をあけても、続きから入力できます"), area, juce::Justification::centredLeft);
         return;
     }
 

@@ -62,7 +62,9 @@ public:
     [[nodiscard]] std::vector<chording::ChordResult> getProgression() const;
     [[nodiscard]] std::uint64_t getHistoryVersion() const noexcept;
     void clearProgression();
+    // Removes the last chord, or brings back a cleared history once there is none left.
     void undoProgression();
+    [[nodiscard]] bool canRestoreProgression() const;
     void appendProgression(std::span<const chording::ChordResult> chords);
 
     // While on, notes are collected as a melody: they form no chords and leave the history alone.
@@ -109,6 +111,7 @@ private:
 
     mutable std::mutex historyMutex_;
     std::vector<chording::ChordResult> progression_;
+    std::vector<chording::ChordResult> clearedProgression_;
     chording::ChordResult heldSuggestionChord_;
     chording::ChordResult unrecordedChord_;
     std::atomic<std::uint64_t> historyVersion_ { 0 };

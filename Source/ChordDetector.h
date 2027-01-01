@@ -42,7 +42,16 @@ enum class ChordQuality : std::uint8_t
     dominant7Sus4,
     dominant9Sus4,
     major69,
-    minorAdd9
+    minorAdd9,
+    minor11,
+    minor13,
+    minor69,
+    major13,
+    major9Sharp11,
+    minor7Add11,
+    major7Add13,
+    major7Sharp11,
+    dominant7Add13
 };
 
 struct ChordResult

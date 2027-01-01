@@ -16,8 +16,9 @@ double weightOf(const MelodyNote& note) noexcept
 }
 } // namespace
 
-void MelodyPhrase::noteOn(const int note, const double timeMs)
+void MelodyPhrase::noteOn(const int note, double timeMs)
 {
+    timeMs -= skippedMs_;
     // Keys pressed together are a chord, not a line: only the top note counts.
     constexpr double togetherMs = 35.0;
     if (! notes_.empty())
@@ -32,8 +33,11 @@ void MelodyPhrase::noteOn(const int note, const double timeMs)
         }
         if (held_)
             last.lengthMs = timeMs - last.startMs;
-        else if (timeMs - (last.startMs + last.lengthMs) >= newPhraseGapMs)
-            notes_.clear();
+        else if (const auto pause = timeMs - (last.startMs + last.lengthMs); pause >= longPauseMs)
+        {
+            skippedMs_ += pause;
+            timeMs -= pause;
+        }
     }
     if (notes_.size() == maximumNotes)
         notes_.erase(notes_.begin());
@@ -41,8 +45,9 @@ void MelodyPhrase::noteOn(const int note, const double timeMs)
     held_ = true;
 }
 
-void MelodyPhrase::release(const double timeMs) noexcept
+void MelodyPhrase::release(double timeMs) noexcept
 {
+    timeMs -= skippedMs_;
     if (held_ && ! notes_.empty())
         notes_.back().lengthMs = std::max(1.0, timeMs - notes_.back().startMs);
     held_ = false;
@@ -52,6 +57,7 @@ void MelodyPhrase::clear() noexcept
 {
     notes_.clear();
     held_ = false;
+    skippedMs_ = 0.0;
 }
 
 KeySignature MelodyPhrase::estimateKey(const std::span<const MelodyNote> notes,
