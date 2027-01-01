@@ -14,11 +14,12 @@ struct MelodyNote
     double lengthMs = 0.0; // Zero while the key is held.
 };
 
-// Collects a single line of notes. Playing again after a rest starts a new phrase.
+// Collects a single line of notes until it is cleared. A long pause is time to think rather
+// than part of the melody, so the line carries on as if it had not happened.
 class MelodyPhrase
 {
 public:
-    static constexpr double newPhraseGapMs = 2000.0;
+    static constexpr double longPauseMs = 2000.0;
     static constexpr std::size_t maximumNotes = 128;
     static constexpr int maximumChords = 8;
 
@@ -39,5 +40,6 @@ public:
 private:
     std::vector<MelodyNote> notes_;
     bool held_ = false;
+    double skippedMs_ = 0.0; // Long pauses left out so far.
 };
 } // namespace chording

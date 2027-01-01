@@ -208,7 +208,9 @@ void ChordingAudioProcessor::clearProgression()
 {
     {
         const std::scoped_lock lock(historyMutex_);
-        progression_.clear();
+        // Clearing twice keeps what the first time removed.
+        if (! progression_.empty())
+            clearedProgression_ = std::exchange(progression_, {});
         heldSuggestionChord_ = {};
         unrecordedChord_ = {};
     }
@@ -220,13 +222,22 @@ void ChordingAudioProcessor::undoProgression()
 {
     {
         const std::scoped_lock lock(historyMutex_);
-        if (progression_.empty())
+        if (! progression_.empty())
+            progression_.pop_back();
+        else if (! clearedProgression_.empty())
+            progression_ = std::exchange(clearedProgression_, {});
+        else
             return;
-        progression_.pop_back();
         heldSuggestionChord_ = {};
         unrecordedChord_ = {};
     }
     historyVersion_.fetch_add(1, std::memory_order_release);
+}
+
+bool ChordingAudioProcessor::canRestoreProgression() const
+{
+    const std::scoped_lock lock(historyMutex_);
+    return progression_.empty() && ! clearedProgression_.empty();
 }
 
 void ChordingAudioProcessor::appendProgression(const std::span<const chording::ChordResult> chords)
@@ -420,6 +431,7 @@ void ChordingAudioProcessor::setStateInformation(const void* data, const int siz
     {
         const std::scoped_lock lock(historyMutex_);
         progression_ = std::move(restored);
+        clearedProgression_.clear();
         heldSuggestionChord_ = {};
         unrecordedChord_ = {};
     }

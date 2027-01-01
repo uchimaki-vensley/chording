@@ -26,7 +26,7 @@ void expect(const bool condition, const std::string& label)
 ChordResult parse(const std::string& text, const int transpose = 0)
 {
     for (int root = 0; root < 12; ++root)
-        for (int quality = 1; quality <= static_cast<int>(ChordQuality::minorAdd9); ++quality)
+        for (int quality = 1; quality <= static_cast<int>(ChordQuality::dominant7Add13); ++quality)
             for (int bass = 0; bass < 12; ++bass)
             {
                 const auto q = static_cast<ChordQuality>(quality);
@@ -196,8 +196,13 @@ void testPhrase()
     expect(phrase.notes().size() == 3 && phrase.notes()[0].lengthMs == 500.0
                && phrase.notes()[1].lengthMs == 400.0 && phrase.notes()[2].note == 67
                && phrase.notes()[2].lengthMs == 500.0, "Recorded phrase");
-    phrase.noteOn(60, 1500.0 + MelodyPhrase::newPhraseGapMs);
-    expect(phrase.notes().size() == 1, "A rest starts a new phrase");
+    phrase.noteOn(60, 1500.0 + MelodyPhrase::longPauseMs);
+    phrase.release(3900.0);
+    phrase.noteOn(62, 3950.0);
+    phrase.release(4000.0);
+    expect(phrase.notes().size() == 5 && phrase.notes()[3].startMs == 1500.0
+               && phrase.notes()[3].lengthMs == 400.0 && phrase.notes()[4].startMs == 1950.0,
+           "A long pause is left out");
     for (int index = 0; index < 300; ++index)
     {
         phrase.noteOn(60 + index % 2, 4000.0 + index * 100.0);

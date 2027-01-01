@@ -29,6 +29,10 @@ constexpr std::uint16_t bits(std::initializer_list<int> intervals)
 constexpr std::array templates {
     ChordTemplate { ChordQuality::dominant7Sharp11, bits({ 0, 2, 4, 6, 7, 10 }),    "7#11" },
     ChordTemplate { ChordQuality::dominant13,       bits({ 0, 2, 4, 5, 7, 9, 10 }), "13" },
+    ChordTemplate { ChordQuality::minor13,          bits({ 0, 2, 3, 5, 7, 9, 10 }), "m13" },
+    ChordTemplate { ChordQuality::major13,          bits({ 0, 2, 4, 7, 9, 11 }),    "maj13" },
+    ChordTemplate { ChordQuality::major9Sharp11,    bits({ 0, 2, 4, 6, 7, 11 }),    "maj9#11" },
+    ChordTemplate { ChordQuality::minor11,          bits({ 0, 2, 3, 5, 7, 10 }),    "m11" },
     ChordTemplate { ChordQuality::dominant11,       bits({ 0, 2, 4, 5, 7, 10 }),    "11" },
     ChordTemplate { ChordQuality::dominant9,        bits({ 0, 2, 4, 7, 10 }),       "9" },
     ChordTemplate { ChordQuality::major9,           bits({ 0, 2, 4, 7, 11 }),       "maj9" },
@@ -38,6 +42,11 @@ constexpr std::array templates {
     ChordTemplate { ChordQuality::dominant7Flat13,  bits({ 0, 4, 7, 8, 10 }),       "7b13" },
     ChordTemplate { ChordQuality::dominant9Sus4,    bits({ 0, 2, 5, 7, 10 }),       "9sus4" },
     ChordTemplate { ChordQuality::major69,          bits({ 0, 2, 4, 7, 9 }),        "69" },
+    ChordTemplate { ChordQuality::minor69,          bits({ 0, 2, 3, 7, 9 }),        "m69" },
+    ChordTemplate { ChordQuality::minor7Add11,      bits({ 0, 3, 5, 7, 10 }),       "m7(11)" },
+    ChordTemplate { ChordQuality::major7Add13,      bits({ 0, 4, 7, 9, 11 }),       "maj7(13)" },
+    ChordTemplate { ChordQuality::major7Sharp11,    bits({ 0, 4, 6, 7, 11 }),       "maj7#11" },
+    ChordTemplate { ChordQuality::dominant7Add13,   bits({ 0, 4, 7, 9, 10 }),       "7(13)" },
     ChordTemplate { ChordQuality::minorMajor7,      bits({ 0, 3, 7, 11 }),          "m(maj7)" },
     ChordTemplate { ChordQuality::halfDiminished7,  bits({ 0, 3, 6, 10 }),          "m7b5" },
     ChordTemplate { ChordQuality::diminished7,      bits({ 0, 3, 6, 9 }),           "dim7" },
@@ -90,6 +99,26 @@ float ambiguityPenalty(const ChordQuality quality) noexcept
         case ChordQuality::major69: return 0.1f;
         case ChordQuality::dominant9Sus4: return 0.2f;
         default: return 0.0f;
+    }
+}
+
+// These share their notes with simpler chords on other roots (Cmaj7(13) = Am9,
+// Cm7(11) = Eb69), so they have to be played over their own root, with every note but
+// the fifth and nothing else.
+bool needsExactVoicing(const ChordQuality quality) noexcept
+{
+    switch (quality)
+    {
+        case ChordQuality::minor11:
+        case ChordQuality::minor13:
+        case ChordQuality::minor69:
+        case ChordQuality::major13:
+        case ChordQuality::major9Sharp11:
+        case ChordQuality::minor7Add11:
+        case ChordQuality::major7Add13:
+        case ChordQuality::major7Sharp11:
+        case ChordQuality::dominant7Add13: return true;
+        default: return false;
     }
 }
 
@@ -163,6 +192,9 @@ std::array<ChordResult, 3> ChordDetector::detectAlternatives(
         const auto relative = rotateToRoot(mask, root);
         for (const auto& chordTemplate : templates)
         {
+            if (needsExactVoicing(chordTemplate.quality)
+                && (root != bassPitchClass || (relative | bits({ 7 })) != chordTemplate.intervals))
+                continue;
             const auto matched = std::popcount(static_cast<std::uint16_t>(relative & chordTemplate.intervals));
             const auto expected = std::popcount(chordTemplate.intervals);
             const auto missing = expected - matched;
